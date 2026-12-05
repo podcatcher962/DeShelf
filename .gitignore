@@ -17,3 +17,7 @@ web/_ui_shot.png
 # 打补丁时的临时备份
 *.bak_*
 *.bak_v1*
+
+# 自检产生的日志与截图（临时产物）
+*.log
+web/_dir_shot.png

@@ -87,6 +87,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .tbl .auth{max-width:100px;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .tag{display:inline-block;background:var(--tag);border-radius:4px;padding:0 6px;font-size:11px;color:var(--muted)}
 .tag.red{background:#fbe3e0;color:var(--red)}
+.inlineEdit{width:100%;box-sizing:border-box;font:inherit;padding:1px 4px;border:1px solid var(--blue);border-radius:4px;background:#fff;color:inherit;outline:none}
 
 /* ---------- misc form ---------- */
 .grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px}
@@ -159,7 +160,7 @@ b.dark{color:var(--ink)}
 
 <header>
   <div class="logo"><span class="cn">卷帙</span> <span class="en">DeShelf</span></div>
-  <span class="ver">v1.5.9</span>
+  <span class="ver">v1.6.0</span>
   <span class="spacer"></span>
   <button id="btnLang" title="Switch language / 切换语言">EN</button>
   <button id="btnHelp">帮助 Help</button>
@@ -190,6 +191,7 @@ b.dark{color:var(--ink)}
       <div data-k="dzSub"></div>
     </div>
     <div class="hint" id="modeHint" style="margin:8px 0 0"></div>
+    <div class="hint" id="netHint" data-k="netHint" style="margin:6px 0 0"></div>
     <div class="btnrow" style="margin:10px 0 6px" id="libTools">
       <button class="btn ghost sm" id="btnScan" data-k="btnRescan" disabled>🔄 重新扫描</button>
       <button class="btn ghost sm" id="btnSelAll" data-k="btnSelAll" disabled>全选</button>
@@ -218,6 +220,7 @@ b.dark{color:var(--ink)}
     <div class="btnrow" style="margin-top:10px">
       <button class="btn b1" id="btnCleanPrev" data-k="btnCleanPrev">预览清洗效果</button>
       <button class="btn b2" id="btnCleanApply" data-k="btnCleanApply">应用到所选书籍</button>
+      <button class="btn ghost" id="btnCleanLog" data-k="btnCleanLog">看删了什么</button>
       <span class="hint" id="cleanInfo"></span>
     </div>
     <div class="pane2" id="cleanPane" style="margin-top:10px"></div>
@@ -242,6 +245,7 @@ b.dark{color:var(--ink)}
     <fieldset>
       <legend data-k="chapCustom">自定义章节正则（留空 = 用内置规则库）</legend>
       <input class="inp" id="chapRegex" placeholder="如：第[0-9零一二三四五六七八九十百千万]+[章节回卷篇]" spellcheck="false">
+      <span class="hint" id="reHits" style="display:block;margin-top:4px"></span>
     </fieldset>
     <fieldset>
       <legend data-k="bookRe">本书专用规则（留空 = 用上面的全局正则）</legend>
@@ -249,6 +253,7 @@ b.dark{color:var(--ink)}
     </fieldset>
     <div class="row2" style="margin:8px 0">
       <button class="btn b2" id="btnChapAll" data-k="btnChapAll">⚡ 全部书籍一键分章</button>
+      <button class="btn ghost" id="btnForceClear" data-k="bForceClear">清掉手动切点</button>
       <span class="hint" id="chapAllInfo"></span>
     </div>
     <div class="chlist" id="chapList"></div>
@@ -280,9 +285,16 @@ b.dark{color:var(--ink)}
       <label><input type="checkbox" id="optInplace"> <span data-k="optInplace"></span></label>
       <span class="hint" id="savHint"></span>
     </div>
+    <div class="check" style="margin-top:-4px">
+      <label class="lab" id="savPatWrap"><span data-k="savPat"></span>
+        <input type="text" id="savPattern" class="select" value="" maxlength="60"
+               placeholder="{序号}_{书名}" style="width:180px"></label>
+      <span class="hint" data-k="savPatHint"></span>
+    </div>
     <div class="btnrow">
       <button class="btn b2" id="btnRun" data-k="btnRun">▶ 开始处理所选书籍</button>
       <span class="btn ghost" id="btnSaveDir" data-k="btnSaveDir">保存到所选文件夹…</span>
+      <span class="hint" id="dirHint"></span>
       <label class="lab" style="margin-left:6px"><input type="checkbox" id="optSkipDup"> <span data-k="optSkipDup"></span></label>
     </div>
     <div class="msg hidden" id="outMsg"></div>
@@ -315,6 +327,7 @@ const Z = {
   libTitle:"① 书库", libSub:"把野生 TXT 变成书的第一步：扫进列表",
   btnPickDir:"📁 选择文件夹（全功能）", btnPickFiles:"📂 选择 TXT 文件…",
   dzTitle:"把 TXT 文件或文件夹拖到这里", dzSub:"支持整目录拖入 · 可多选 · 批量入库",
+  netHint:"书放在 NAS 或网盘上？网页版碰不到网络路径，请用桌面版的「网络…」——SMB 和 WebDAV 都支持。",
   modeA:"已开启目录模式", modeB:"文件模式",
   btnRescan:"🔄 重新扫描", btnSelAll:"全选", btnSelInv:"反选", btnSelDup:"只选重复",
   btnClear:"清空列表", btnCsv:"导出书单 CSV",
@@ -328,6 +341,18 @@ const Z = {
   logRulesEdit:"自定义规则已更新：{n} 条",
   rulesBadFile:"规则包读不了",
   btnCleanPrev:"预览清洗效果", btnCleanApply:"应用到所选书籍",
+  btnCleanLog:"看删了什么", cleanLogTitle:"已清洗内容 · 共 {0} 处",
+  cleanLogHint:"逐条列出清洗动过的地方：整行删掉的、只裁了行尾的、抹掉乱码的。行号是清洗时的行号。",
+  cleanLogEmpty:"先点「预览清洗效果」跑一遍，这里才有内容。",
+  colLogNo:"行", colLogAct:"处理", colLogWhy:"原因", colLogSrc:"原文", colLogDst:"处理后",
+  actDrop:"删掉整行", actCut:"只裁行尾", actFix:"抹掉乱码",
+  whyUrl:"网址", whySite:"站点宣传", whyAd:"广告", whyNav:"翻页残留",
+  whyMoji:"乱码", whyBlank:"空行", whyCustom:"自定义规则", whyJsdup:"简繁重复",
+  reHits:"正则命中 {0} 行", reHitsNone:"正则没命中任何一行", reHitsBad:"正则无效",
+  bChapLines:"看正文行", bForceClear:"清掉手动切点",
+  chapLinesTitle:"{0} · 第 {1}–{2} 行",
+  chapLinesHint:"点一行，再按下面的按钮，就从那一行起另起一章。橙色的是手动指定的切点。",
+  bForceHere:"从这一行起另起一章", forceReset:"清洗规则变了，手动切点已清掉，请重新指定。",
   chapTitle:"③ 智能分章", chapReset:"恢复内置规则", chapPick:"选择一本书试分",
   reHelp:"常用写法", reHelpTitle:"自定义章节正则 · 常用写法",
   reHelpIntro:"内置只认「第X章/节/回」「卷X」「序章/楔子/尾声/番外」。这本书的标题要是「第一折」「01」「卷一 第3回」这类写法，内置认不出，整本会被当成一章 —— 这时才需要自己填。<br><br>"
@@ -345,6 +370,7 @@ const Z = {
   outTitle:"④ 导出分发", btnRun:"▶ 开始处理所选书籍", btnSaveDir:"保存到所选文件夹…",
   optSkipDup:"跳过已经处理过的文件",
   savAs:"保存方式：", savSuf:"另存时加后缀",
+  savPat:"导出文件名", savPatHint:"留空=用书名；可用 {书名} {作者} {序号}",
   outTheme:"版面主题：", outCover:"封面：",
   coverAuto:"自动（优先同名图片）", coverDefault:"生成默认封面", coverNone:"不加封面",
   optInplace:"原地覆盖原文件（先备份 .bak）",
@@ -353,6 +379,17 @@ const Z = {
   savHintNoDir:"需先用「选择文件夹」授权书库目录",
   needRootDir:"原地覆盖只在目录模式下可用：请先用「选择文件夹」把书扫进列表",
   needWritePerm:"这个目录没有写入权限，无法原地覆盖（已取消）",
+  dirNone:"未选输出文件夹 · 导出走浏览器下载",
+  dirSet:"→ 📁 {f}",
+  dirNoApi:"这个浏览器不支持直接写入文件夹（iOS、Firefox 都不支持）—— 用桌面版，或让文件下载到本机",
+  dirPickFail:"选择文件夹失败：",
+  dirRO:"这个文件夹只给了只读权限，导出会改为浏览器下载",
+  dirFallback:"无法写入所选文件夹（{why}），本次改为浏览器下载",
+  dirFallbackHint:"要写进文件夹，点「保存到所选文件夹…」重新选一次",
+  dirFellBack:"已改为浏览器下载",
+  permDenied:"浏览器已拒绝这个文件夹的写入权限，请在地址栏的站点权限里改为允许",
+  permPrompt:"浏览器还没确认这个文件夹的写入权限，刷新页面后要重新确认一次",
+  permNone:"没有选择输出文件夹",
   inplaceNoTxt:"原地覆盖写回的是 TXT，请同时勾选「合并 TXT」",
   inplaceNoRule:"还没勾选任何清洗规则 —— 写回等于原样复制一遍，先在②勾好规则再覆盖",
   logInplace:"覆盖：{f}", logBakDone:" · 原文已备份为 {f}", logBakSkip:" · .bak 已存在，保留最早那份",
@@ -396,6 +433,7 @@ const Z = {
   logDone:"处理完成", logStart:"处理开始",
   saving:"写入 {f} …", saved:"已写出 {f}",
   saveAllDone:"全部 {n} 个文件已保存到所选文件夹",
+  dirOk:"输出文件夹已设为 📁 {f}",
   saveNeedDir:"先点「保存到所选文件夹」授权一次目录，后续处理结果会写入该目录",
   modeFull:"目录模式 · 可写缓存可批量保存", modeBasic:"文件模式 · 仅导出下载",
   dlNone:"没有生成任何文件",
@@ -430,6 +468,7 @@ const E = {
   libTitle:"① Library", libSub:"Turn raw TXT into readable books — step one: scan them in",
   btnPickDir:"📁 Choose Folder (full mode)", btnPickFiles:"📂 Choose TXT files…",
   dzTitle:"Drop TXT files or a folder here", dzSub:"Whole folder drop supported · multi-select · batch import",
+  netHint:"Books on a NAS or WebDAV drive? The web version cannot reach network paths — use “Network…” in the desktop app (SMB and WebDAV both supported).",
   modeA:"Directory mode on", modeB:"File mode",
   btnRescan:"🔄 Rescan", btnSelAll:"Select all", btnSelInv:"Invert", btnSelDup:"Duplicates only",
   btnClear:"Clear list", btnCsv:"Export book list CSV",
@@ -443,6 +482,18 @@ const E = {
   logRulesEdit:"Custom rules updated: {n}",
   rulesBadFile:"Cannot read this rule pack",
   btnCleanPrev:"Preview cleaning", btnCleanApply:"Apply to selected books",
+  btnCleanLog:"What was removed", cleanLogTitle:"Cleaning log · {0} entries",
+  cleanLogHint:"Every change the cleaner made: whole lines dropped, tails trimmed, mojibake stripped. Line numbers refer to the text being cleaned.",
+  cleanLogEmpty:"Run \"Preview cleaning\" first, then this fills up.",
+  colLogNo:"Line", colLogAct:"Action", colLogWhy:"Reason", colLogSrc:"Original", colLogDst:"After",
+  actDrop:"dropped", actCut:"trimmed", actFix:"moji stripped",
+  whyUrl:"URL", whySite:"site ad", whyAd:"ad", whyNav:"nav leftover",
+  whyMoji:"mojibake", whyBlank:"blank line", whyCustom:"custom rule", whyJsdup:"trad/simp dup",
+  reHits:"{0} lines match", reHitsNone:"no line matches", reHitsBad:"invalid regex",
+  bChapLines:"Show lines", bForceClear:"Clear manual cuts",
+  chapLinesTitle:"{0} · lines {1}–{2}",
+  chapLinesHint:"Click a line, then press the button below to start a new chapter there. Orange marks a manual cut.",
+  bForceHere:"Start a new chapter here", forceReset:"Cleaning rules changed, so the manual cuts were cleared. Please set them again.",
   chapTitle:"③ Smart Chapters", chapReset:"Built-in rules", chapPick:"Pick a book to try",
   reHelp:"Templates", reHelpTitle:"Custom chapter regex · templates",
   reHelpIntro:"The built-ins only know 第X章/节/回, 卷X and 序章/楔子/尾声/番外. If the book uses 第一折 / 01 / 卷一 第3回 and so on, they miss it and the whole file becomes a single chapter — that is when you fill this in.<br><br>"
@@ -461,6 +512,7 @@ const E = {
   outTitle:"④ Export", btnRun:"▶ Process selected books", btnSaveDir:"Save to chosen folder…",
   optSkipDup:"Skip files already processed",
   savAs:"Save as:", savSuf:"Suffix",
+  savPat:"File name", savPatHint:"Empty = book title; placeholders {title} {author} {n}",
   outTheme:"Layout:", outCover:"Cover:",
   coverAuto:"Auto (same-name image first)", coverDefault:"Generate default cover", coverNone:"No cover",
   optInplace:"Overwrite originals (backup .bak)",
@@ -469,6 +521,17 @@ const E = {
   savHintNoDir:"pick a folder first",
   needRootDir:"Overwrite works in directory mode only — choose a folder first",
   needWritePerm:"This folder is not writable — overwrite cancelled",
+  dirNone:"No output folder · files will download",
+  dirSet:"→ 📁 {f}",
+  dirNoApi:"This browser can’t write to a folder (iOS and Firefox don’t support it) — use the desktop build, or let files download",
+  dirPickFail:"Couldn’t pick a folder: ",
+  dirRO:"This folder was granted read-only — export will download instead",
+  dirFallback:"Can’t write to the chosen folder ({why}); downloading instead",
+  dirFallbackHint:"to write into the folder, pick it again with “Save to chosen folder…”",
+  dirFellBack:"files were downloaded instead",
+  permDenied:"the browser denied write access to this folder",
+  permPrompt:"the browser hasn’t confirmed write access (re-confirm after a reload)",
+  permNone:"no output folder selected",
   inplaceNoTxt:"Overwrite writes TXT back, so “Merge TXT” must be ticked",
   inplaceNoRule:"No cleaning rules ticked — writing back would just copy the file",
   logInplace:"Overwritten: {f}", logBakDone:" · original saved as {f}", logBakSkip:" · .bak kept from an earlier run",
@@ -512,6 +575,7 @@ const E = {
   logDone:"done", logStart:"start",
   saving:"Writing {f} …", saved:"Wrote {f}",
   saveAllDone:"All {n} files saved to the chosen folder",
+  dirOk:"Output folder set to 📁 {f}",
   saveNeedDir:"Pick “Save to chosen folder” once to authorize a directory; later results go there",
   modeFull:"Directory mode · index cache + batch save", modeBasic:"File mode · export downloads only",
   dlNone:"Nothing generated",
@@ -541,10 +605,14 @@ const E = {
   runTitle:"Progress",
   log_found_all:"scan complete",
 };
-Z.aboutBody = '<p><b>卷帙 DeShelf · v1.5.9</b></p>'
+Z.bOpenRepo="打开 GitHub 仓库"; Z.bCheckUpd="检查更新"; Z.bGoDl="去官方页面下载";
+Z.updChecking="正在查…"; Z.updLatest="已是最新版本 {0}"; Z.updNew="发现新版 {0}（你在 {1}）";
+Z.updAhead="官方最新是 {1}，你在 {0}；点「去官方页面下载」即可拿到官方版本"; Z.updPub="（官方发布：{0} · {1}）";
+Z.updFail="没能连上 GitHub（{0}），过会儿再试";
+Z.aboutBody = '<p><b>卷帙 DeShelf · v1.6.0</b></p>'
  +'<p>本地 TXT 整理工具：<b>扫描 · 清洗 · 分章 · 导出 EPUB / TXT</b>。</p>'
  +'<p>清洗规则 12 条：网址、站点宣传、翻页残留、乱码、<b>标点单独占一行</b>（整行只有一个收尾引号、句号或逗号的，接回上一行；省略号/破折号独占一行不动，默认关闭）、<b>合并句中断行</b>（按手机屏宽硬断的文件，以空行为段落界接回去，默认关闭）、空行、首尾空白、全半角、缩进，以及<b>简繁重复行</b>——同一段正文同时有简体和繁体时，删掉繁体那一份（相邻成对、整章重复都能认；全繁体的书不动它）。简繁对照表取自 <b>OpenCC</b>（Apache-2.0 许可，仅用于比对，不改写正文）。</p>'
- +'<p>本页纯本地运行：不联网、不上传、不存储你的任何书籍内容。选中的文件只在你的浏览器里被处理，导出时由你亲自决定保存位置。</p>'
+ +'<p>本页纯本地运行：不上传、不存储你的任何书籍内容，选中的文件只在你的浏览器里被处理，导出时由你亲自决定保存位置。唯一的联网动作是「检查更新」——你点它，才向 GitHub 查一次版本号，就一次，不带任何本机信息。</p>'
  +'<p>技术：单文件 HTML · File System Access（目录模式）/ 拖拽（全浏览器）· TextDecoder 编码识别 · 手写 EPUB 2.0 + ZIP（CompressionStream deflate）。</p>'
  +'<p>同一份 HTML 本地双击即用；放到 GitHub Pages 等 https 静态托管即是"在线版"，功能不变——数据始终不出本机。</p>'
  +'<p class="hint">桌面版（Windows EXE）支持原地覆盖写回与 .bak 备份，批量处理大书库建议用桌面版。</p>'
@@ -552,12 +620,19 @@ Z.aboutBody = '<p><b>卷帙 DeShelf · v1.5.9</b></p>'
  +'<p class="hint">隐私：本页仅加载一个匿名访问计数器（不蒜子），用于统计访问次数；它不接触你的文件，书籍内容始终不出本机。离线打开时计数器不加载，功能不受影响。</p>'
  +'<p><b>许可与署名 / License</b></p>'
  +'<p>本页以 <b>MIT License</b> 发布：可自由使用、复制、修改、再分发，也包括商业用途——不用付费、不用事先告知。唯一的硬性条件是<b>保留作者署名</b>：任何副本或实质性部分都必须保留「© 2026 永远的兰兰 (Lanlan Eternal)」与完整的 MIT 许可文本（仓库根目录的 LICENSE）。可以改代码、改软件名、闭源分发，但不能删掉署名，也不能改成自己的名字后声称原创。</p>'
+ +'<p><b>欢迎 fork。</b>本页本来就希望有人拿去改、改得更好——加功能、换界面、做自己的版本，都不必先问。官方构建只在本仓库的 Releases 发布；其他账号下的同名项目由各自的作者维护，版本号与构建也由他们决定。这正是 MIT 许可给的自由，不是问题。</p>'
  +'<p class="hint">第三方：OpenCC 简繁对照表（Apache License 2.0，仅用于比对，不改写正文）；封面与正文使用系统自带楷体，不分发任何字体文件。完整声明见仓库根目录的 THIRD-PARTY-NOTICES.md。</p>'
  +'<p style="color:var(--muted);font-size:12px">© 永远的兰兰 · Lanlan Eternal</p>';
-E.aboutBody = '<p><b>卷帙 DeShelf · v1.5.9</b></p>'
+E.bOpenRepo="Open the GitHub repository"; E.bCheckUpd="Check for updates";
+E.bGoDl="Open the download page";
+E.updChecking="Checking…"; E.updLatest="You are on the latest version {0}";
+E.updNew="Version {0} is available (you have {1})";
+E.updAhead="Official latest is {1}; you are on {0}. Hit \u201cOpen the download page\u201d to get the official build."; E.updPub=" (official release: {0} \u00b7 {1})";
+E.updFail="Could not reach GitHub ({0}); try again later";
+E.aboutBody = '<p><b>卷帙 DeShelf · v1.6.0</b></p>'
  +'<p>A local TXT organizing tool: <b>scan · clean · split · export EPUB / TXT</b>.</p>'
  +'<p>Twelve cleaning rules: URLs, site promos, pagination leftovers, corrupted lines, <b>punctuation alone on a line</b> (a line holding only a closing quote, full stop or comma is pulled back; ellipsis/dash-only lines are never touched; off by default), <b>join mid-sentence line breaks</b> (for files hard-wrapped at phone width — blank lines are treated as paragraph breaks; off by default), blanks, trailing spaces, full/half width, indentation, and <b>duplicate simplified/traditional lines</b> &mdash; when the same passage appears in both scripts, the traditional copy is dropped (works whether the copies alternate or a whole chapter is duplicated; all-traditional books are left untouched). The script table comes from <b>OpenCC</b> (Apache-2.0, used for comparison only, never to rewrite text).</p>'
- +'<p>This page runs 100% locally: no network, no uploads, and it never stores your books. Files are processed only inside your browser, and you decide where exports are saved.</p>'
+ +'<p>This page runs locally: no uploads, and it never stores your books. Files are processed only inside your browser, and you decide where exports are saved. The only network call is the one you trigger with &ldquo;Check for updates&rdquo; &mdash; a single version query to GitHub, carrying no local information.</p>'
  +'<p>Tech: single-file HTML · File System Access (directory mode) / drag &amp; drop (every browser) · TextDecoder encoding detection · hand-rolled EPUB 2.0 + ZIP (CompressionStream deflate).</p>'
  +'<p>Double-click the same HTML file for local use, or host it on any https static site (e.g. GitHub Pages) for an “online” version — behavior is identical, and data never leaves your machine.</p>'
  +'<p class="hint">The desktop app (Windows EXE) can overwrite files in place with .bak backup — prefer it for big in-place batch jobs.</p>'
@@ -565,6 +640,7 @@ E.aboutBody = '<p><b>卷帙 DeShelf · v1.5.9</b></p>'
  +'<p class="hint">Privacy: the page loads one anonymous visit counter (Busuanzi) to count page views. It never touches your files — book content stays on your machine. Offline, the counter simply does not load and everything still works.</p>'
  +'<p><b>License &amp; attribution</b></p>'
  +'<p>Released under the <b>MIT License</b>: use, copy, modify and redistribute freely, including commercially, with no fee and no need to ask first. The one hard requirement is to <b>keep the author&rsquo;s attribution</b> &mdash; every copy or substantial portion must retain &ldquo;&copy; 2026 Lanlan Eternal&rdquo; and the full MIT text (LICENSE at the repository root). You may change the code, rename the app or ship it closed-source, but you may not strip the credit or put your own name on it and claim it as original work.</p>'
+ +'<p><b>Forks are welcome.</b> This page is meant to be taken apart and rebuilt &mdash; add features, rework the UI, ship your own edition; no need to ask first. Official builds are published only in this repository&rsquo;s Releases; same-named projects under other accounts are maintained by their own authors, with their own version numbers and builds. That is exactly the freedom the MIT license grants, not a problem.</p>'
  +'<p class="hint">Third-party: OpenCC character tables (Apache License 2.0, comparison only &mdash; text is never rewritten); covers and body text use the system KaiTi font, no font file is redistributed. Full notices: THIRD-PARTY-NOTICES.md at the repository root.</p>'
  +'<p style="color:var(--muted);font-size:12px">© Lanlan Eternal</p>';
 Z.helpBody = '<p><b>四个步骤</b></p><ol>'
@@ -608,6 +684,45 @@ const TX = () => (CUR==="zh"?Z:E);
 const $ = id => document.getElementById(id);
 
 function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+
+/* 关于页：打开仓库 + 检查更新。地址写死、只认官方前缀；只在按下时查一次，别的一概不联网。 */
+const DS_REPO="https://github.com/podcatcher962/DeShelf";
+const DS_REPO_DL=DS_REPO+"/releases/latest";
+const DS_API="https://api.github.com/repos/podcatcher962/DeShelf/releases/latest";
+const DS_SAFE=/^https:\/\/(github\.com\/podcatcher962\/|podcatcher962\.github\.io\/)/;
+function dsOpenRepo(u){u=u||DS_REPO;if(!DS_SAFE.test(u))return;window.open(u,"_blank","noopener");}
+function dsVerNums(s){return String(s||"").replace(/^v/i,"").split(".")
+  .map(x=>parseInt(x,10)||0).concat([0,0,0]).slice(0,3);}
+function dsCmp(a,b){const x=dsVerNums(a),y=dsVerNums(b);
+  for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]<y[i]?-1:1;}return 0;}
+function dsCurVer(){const el=document.querySelector(".ver");return el?el.textContent.trim():"";}
+async function dsCheckUpd(tip){
+  tip.style.color="var(--muted)";tip.textContent=T("updChecking");
+  const cur=dsCurVer();
+  const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),9000);
+  try{
+    const r=await fetch(DS_API,{headers:{Accept:"application/vnd.github+json"},
+      signal:ctl.signal,cache:"no-store"});
+    clearTimeout(tm);
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    const d=await r.json();const latest=String(d.tag_name||"");
+    if(!latest)throw new Error("no tag");
+    const c=dsCmp(cur,latest);
+    // 官方这次发布的日期与体积：版本号只说明"是几版"，把发布信息一起摆出来，
+    // 用户自己就能核对拿到的是哪一份
+    const _pub=String(d.published_at||"").slice(0,10);
+    const _as=(d.assets||[]).filter(x=>/\.exe$/i.test(x.name||""))[0]||(d.assets||[])[0]||{};
+    const tail=_pub?T("updPub").replace("{0}",_pub).replace("{1}",fmtSize(_as.size||0)):"";
+    if(c<0){tip.style.color="var(--green-d)";
+      tip.textContent=T("updNew").replace("{0}",latest).replace("{1}",cur)+tail;
+      const b=document.getElementById("btnUpdDl");if(b)b.style.display="";}
+    else if(c>0){tip.style.color="#b4531b";
+      tip.textContent=T("updAhead").replace("{0}",cur).replace("{1}",latest)+tail;
+      const b=document.getElementById("btnUpdDl");if(b)b.style.display="";}
+    else{tip.style.color="var(--green-d)";tip.textContent=T("updLatest").replace("{0}",cur)+tail;}
+  }catch(e){clearTimeout(tm);tip.style.color="#b4531b";
+    tip.textContent=T("updFail").replace("{0}",e.name==="AbortError"?"timeout":e.message);}
+}
 function fmtSize(n){const u=["B","KB","MB","GB"];let i=0;while(n>=1024&&i<3){n/=1024;i++;}
   return i===0?Math.round(n)+" B":(n%1>0?n.toFixed(1):n)+" "+u[i];}
 function fmtNum(n){return Number(n||0).toLocaleString("en-US");}
@@ -858,6 +973,8 @@ const Core = (() => {
      （“把客人请到屋里”“你百度搜索一下”），故不再作为单独判定广告的依据 */
   const NAV_RE=/^\s*(上一页|下一页|上一章|下一章|返回目录|返回书城|加入书架|加入书签|推荐票|月票|投推荐|打赏|本章未完|未完待续|<--|-->|=====|-----)/;
   const MOJI_RE=/[\ufffd\ue000-\uf8ff]|[\x00-\x08\x0b\x0c\x0e-\x1f]/;
+  /* 抹乱码要用全局版：MOJI_RE 没有 g，replace 只会换掉第一个 */
+  const MOJI_G=new RegExp(MOJI_RE.source,"g");
 
   /* 判定“这行是不是广告”用的尺子 */
   const AD_TAIL_MAX=64, AD_MIN_BODY=6, AD_SHORT=32, AD_TINY=24, AD_AFTER=10;
@@ -1200,7 +1317,9 @@ const Core = (() => {
     return {kept,dels};
   }
 
-  function cleanText(text,enabled,wantDel,custom){
+  function cleanText(text,enabled,wantDel,custom,log){
+    /* log 传数组时逐条追加 {ln,act,why,src,dst}，界面「已清洗内容」窗口拿它铺表；
+       act = drop 整行删 / cut 只裁一截 / fix 抹掉乱码，why 见 WHY_* 说明 */
     /* 自定义规则先编译：drop 整行丢弃，cut 只挖掉命中的片段（与桌面版同序） */
     const cust=[];
     for(const r of (custom||[])){
@@ -1211,7 +1330,7 @@ const Core = (() => {
       try{cust.push([new RegExp(pat,fl),r.action==="cut"?"cut":"drop"]);}catch(e){}
     }
     const on=new Set(enabled||[]);let removed=0,trimmed=0;let out=[];const del=new Set();const cut=new Map();
-    let glued=0,merged=0,wrapSkip=0;
+    let glued=0,merged=0,wrapSkip=0,mojiFix=0;
     /* 段落修复放在逐行规则之前：合并后网址/导航行才判得准 */
     if(on.has("punct")||on.has("unwrap")){
       let ls=text.split(/\r\n|\r|\n/);
@@ -1221,40 +1340,49 @@ const Core = (() => {
     }
     let prevBlank=false;
     const useUrl=on.has("url"),useSite=on.has("site");
+    let ln=0;
     for(const raw of text.split(/\r\n|\r|\n/)){
+      ln++;
       let s=raw,lead=0;
       if(on.has("trim")){lead=raw.length-raw.replace(/^\s+/,"").length;s=s.trim();}
       if(on.has("half")) s=toHalfwidth(s);
-      let d=0,drop=false;
+      let d=0,drop=false,why="";
       if(useUrl||useSite){
         const r=adSplit(s,useUrl,useSite);
-        if(r[0]==="drop") drop=true;
-        else if(r[0]==="cut") d=r[1];
+        if(r[0]==="drop"){drop=true;why=useUrl?"url":"site";}
+        else if(r[0]==="cut"){d=r[1];why=useUrl?"url":"site";}
       }
       if(!drop&&!d){
-        if(on.has("nav")&&NAV_RE.test(s)) drop=true;
-        else if(on.has("moji")&&MOJI_RE.test(s)) drop=true;
+        if(on.has("nav")&&NAV_RE.test(s)){drop=true;why="nav";}
+        else if(on.has("moji")&&MOJI_RE.test(s)){
+          /* 乱码只抹乱码，不删整行：一行里夹几个替换符/私用区字符是编码
+             转换的残留，正文还在。抹完一个字不剩才丢（与桌面版一致）。 */
+          const fixed=s.replace(MOJI_G,"").trim();
+          if(slim(fixed)){s=fixed;mojiFix++;if(log)log.push({ln:ln,act:"fix",why:"moji",src:raw,dst:s});}
+          else{drop=true;why="moji";}
+        }
       }
-      if(drop){removed++;if(wantDel)del.add(raw);continue;}
+      if(drop){removed++;if(wantDel)del.add(raw);if(log)log.push({ln:ln,act:"drop",why:why,src:raw,dst:""});continue;}
       if(d){
-        s=s.slice(0,d).replace(/[ \u3000，,、；;：:]+$/,"");
-        if(!slim(s)){removed++;if(wantDel)del.add(raw);continue;}
+        s=s.slice(0,d).replace(/[ \u3000，,、；;:：:]+$/,"");
+        if(!slim(s)){removed++;if(wantDel)del.add(raw);if(log)log.push({ln:ln,act:"drop",why:why||"ad",src:raw,dst:""});continue;}
         trimmed++;
         if(wantDel)cut.set(raw,d+lead);
+        if(log)log.push({ln:ln,act:"cut",why:why||"ad",src:raw,dst:s});
       }
       if(cust.length&&!drop){
         for(const item of cust){
           const m=item[0].exec(s);
           if(!m)continue;
           if(item[1]==="cut") s=s.slice(0,m.index)+s.slice(m.index+m[0].length);
-          else drop=true;
+          else{drop=true;why="custom";}
           break;
         }
-        if(drop){removed++;if(wantDel)del.add(raw);continue;}
+        if(drop){removed++;if(wantDel)del.add(raw);if(log)log.push({ln:ln,act:"drop",why:"custom",src:raw,dst:""});continue;}
       }
-      if(on.has("blank")&&!s){removed++;if(wantDel)del.add(raw);continue;}
+      if(on.has("blank")&&!s){removed++;if(wantDel)del.add(raw);if(log)log.push({ln:ln,act:"drop",why:"blank",src:raw,dst:""});continue;}
       if(on.has("blank2")&&!s){
-        if(prevBlank){removed++;if(wantDel)del.add(raw);continue;}
+        if(prevBlank){removed++;if(wantDel)del.add(raw);if(log)log.push({ln:ln,act:"drop",why:"blank",src:raw,dst:""});continue;}
         prevBlank=true;out.push("");continue;}
       prevBlank=false;
       if(on.has("indent")&&s) s="　　"+s;
@@ -1266,6 +1394,7 @@ const Core = (() => {
       if(r.dels.length){
         jsdup=r.dels.length;removed+=jsdup;
         if(wantDel)for(const x of r.dels)del.add(x);
+        if(log)for(const x of r.dels)log.push({ln:0,act:"drop",why:"jsdup",src:x,dst:""});
         out=r.kept;
       }
     }
@@ -1273,7 +1402,7 @@ const Core = (() => {
     while(a<b&&!out[a]) a++;
     while(b>a&&!out[b-1]) b--;
     out=out.slice(a,b);
-    return {text:out.join("\n")+(out.length?"\n":""),removed,trimmed,del,cut,jsdup,merged,glued,wrapSkip};
+    return {text:out.join("\n")+(out.length?"\n":""),removed,trimmed,del,cut,jsdup,merged,glued,wrapSkip,mojiFix};
   }
 
   /* ---------- 分章（对齐 split_chapters） ---------- */
@@ -1300,6 +1429,16 @@ const Core = (() => {
   /* 开头这几行算元信息：只由它们组成的「开篇」不单独成章 */
   const META_LINE=/^(?:书名|标题|题\s*目|小说名|作\s*者|著\s*者|简介|内容简介|内容介绍)\s*[:：]/;
   const CH_HEAD=/^\s*第\s*([0-9〇零一二三四五六七八九十百千两]+)\s*([章节節回卷篇集部话話])/;
+  /* 不占章号的独立章：自己成章，不和「第N章」拼在一起（与桌面版一致）。
+     旧写法在目录连排时会拼出「序章 第一章」「第十二章 作者的话」。 */
+  const CH_FREE=/^\s*(?:序章|序言|楔子|引子|尾声|尾聲|后记|後記|终章|終章|结局|結局|完本|番外|作者的话|作者的話|请假条|請假條|公告|通知|感言|上架感言|单章|求票)/;
+  const CH_BOX="卷篇集部";
+  function titleKind(t){
+    const m=String(t||"").match(CH_HEAD);
+    if(m) return ["num",m[2],m[1]];
+    if(CH_FREE.test(String(t||""))) return ["free",null,null];
+    return ["other",null,null];
+  }
   /* 缓冲区为空时又命中新标题：判重后再定章名。
      旧写法 cur+" "+hit 遇到目录连排 / 标题连写两行，会拼成
      「第一章 起 第二章 承 第三章 转 第一章 起」（2026-11-27 小红书反馈）。
@@ -1308,6 +1447,10 @@ const Core = (() => {
   function mergeEmptyTitle(cur,hit){
     const a=String(cur||"").replace(/\s+/g,""), b=String(hit||"").replace(/\s+/g,"");
     if(a&&b&&(a.indexOf(b)>=0||b.indexOf(a)>=0)) return b.length>a.length?hit:cur;
+    /* 序章/楔子/番外/作者的话这类不占号的章：自己成章，不和别的标题拼。
+       走到这里说明前一个标题底下没有正文（多半是目录连排），用新的那个。 */
+    const ka=titleKind(cur), kb=titleKind(hit);
+    if(ka[0]==="free"||kb[0]==="free") return hit;
     const ma=String(cur||"").match(CH_HEAD), mb=String(hit||"").match(CH_HEAD);
     if(ma&&mb&&ma[2]===mb[2]){
       if(ma[1]===mb[1]) return hit.length>cur.length?hit:cur;
@@ -1320,14 +1463,29 @@ const Core = (() => {
   const CH_DUP=new RegExp("^\\s*(第\\s*("+CH_NUM+")\\s*([章节節回卷篇集部话話]))"
     +"[\\s、,，.．·:：\\-—]{0,3}(第\\s*("+CH_NUM+")\\s*([章节節回卷篇集部话話])[\\s\\S]*)$");
   const CN_D={"零":0,"〇":0,"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9};
+  const CN_U={"十":10,"百":100,"千":1000,"万":10000,"亿":100000000};
+  /* 章号转数字，认得盗版站那些歪写法（与桌面版 _num_val 一致）：
+     第四八二章 -> 482（中间没有十百千，就是一位一位念）
+     一百十   -> 110（省了「一」，十前面空着按 1 算）
+     一千零二 -> 1002（零只是占位） */
   function numVal(s){
     s=String(s||"").trim().replace(/[０-９]/g,function(ch){return String.fromCharCode(ch.charCodeAt(0)-0xFEE0);});
+    if(!s) return null;
     if(/^\d+$/.test(s)) return parseInt(s,10);
-    if(s in CN_D) return CN_D[s];
-    if(s==="十") return 10;
-    var m=s.match(/^([一二两三四五六七八九])?十([一二三四五六七八九])?$/);
-    if(m) return (m[1]?CN_D[m[1]]:1)*10+(m[2]?CN_D[m[2]]:0);
-    return null;
+    for(const ch of s){ if(!(ch in CN_D)&&!(ch in CN_U)) return null; }
+    let hasU=false;
+    for(const ch of s){ if(ch in CN_U){hasU=true;break;} }
+    if(!hasU){
+      if(s.length>9) return null;
+      return parseInt(Array.from(s).map(function(c){return CN_D[c];}).join(""),10);
+    }
+    let total=0,sec=0,num=0;
+    for(const ch of s){
+      if(ch in CN_D){ num=CN_D[ch]; }
+      else if(ch==="十"||ch==="百"||ch==="千"){ sec+=(num||1)*CN_U[ch]; num=0; }
+      else { sec+=num; num=0; total=(total+sec)*CN_U[ch]; sec=0; }
+    }
+    return total+sec+num;
   }
   function collapseTitle(t){
     let s=String(t||"").trim();
@@ -1343,17 +1501,25 @@ const Core = (() => {
     }
     return s;
   }
-  function splitChapters(text,custom){
+  function splitChapters(text,custom,forced){
+    /* forced 是行号集合：这些行不管像不像标题，一律当新一章的开头。
+       界面里「从预览中选一行建章」用的就是它 —— 用户点的那一行受保护，
+       不会被并进上一章，也不参与自动判重。返回项多带 a/e 两个行号。 */
     let pats;
     if(custom&&String(custom).trim()){
       let re;try{re=new RegExp(String(custom).trim());}catch(e){throw new Error("bad-regex");}
       pats=[re];
     }else pats=CHAPTER_RE;
-    const chapters=[];let cur="开篇";const buf=[];
-    for(const raw of text.split(/\r\n|\r|\n/)){
+    const force=(forced instanceof Set)?forced:new Set(forced||[]);
+    const chapters=[];let cur="开篇";let curStart=0;const buf=[];
+    const allLines=text.split(/\r\n|\r|\n/);
+    let idx=-1;
+    for(const raw of allLines){
+      idx++;
       const s=raw.trim().replace(LITERAL_ESC,"");
       let hit=null,rest="";
-      if(s&&s.length<=MAX_TITLE_LEN&&!s.endsWith("。")){
+      if(force.has(idx)&&s){hit=s;}
+      else if(s&&s.length<=MAX_TITLE_LEN&&!s.endsWith("。")){
         for(const p of pats){const m=s.match(p);if(m&&m.index===0){hit=s;break;}}
       }
       /* 标题与正文挤在同一行：`第2章 《华侨文阵》：她身处的是1965年的唐人街。`
@@ -1373,24 +1539,27 @@ const Core = (() => {
       }
       if(hit!==null){
         const body=buf.join("\n").trim();
-        if(body){chapters.push({t:cur,b:body});cur=hit;}
+        if(body){chapters.push({t:cur,b:body,a:curStart,e:idx-1});cur=hit;}
         else cur=(cur==="开篇")?hit:mergeEmptyTitle(cur,hit);
+        curStart=idx;
         buf.length=0;
         /* 同行正文归到这一章，缩进照原文留 */
         if(rest){const lead=(raw.match(/^\s*/)||[""])[0];buf.push(lead+rest);}
       }else buf.push(raw);
     }
     const body=buf.join("\n").trim();
-    if(body) chapters.push({t:cur,b:body});
-    else if(chapters.length&&cur!=="开篇")
-      chapters[chapters.length-1]={t:chapters[chapters.length-1].t,b:chapters[chapters.length-1].b+"\n"+cur};
+    if(body) chapters.push({t:cur,b:body,a:curStart,e:allLines.length-1});
+    else if(chapters.length&&cur!=="开篇"){
+      const last=chapters[chapters.length-1];
+      chapters[chapters.length-1]={t:last.t,b:last.b+"\n"+cur,a:last.a,e:allLines.length-1};
+    }
     /* 「开篇」只装着书名/作者这类元信息时不留成章（epub metadata 已有） */
     if(chapters.length&&chapters[0].t==="开篇"){
       const keep=chapters[0].b.split(/\r\n|\r|\n/)
         .filter(x=>x.trim()&&!META_LINE.test(x.trim()));
       if(!keep.length) chapters.shift();
     }
-    if(!chapters.length) chapters=[{t:"全文",b:text.trim()}];
+    if(!chapters.length) chapters=[{t:"全文",b:text.trim(),a:0,e:Math.max(allLines.length-1,0)}];
     /* 同一行里章号重复，只留后一个 */
     for(let i=0;i<chapters.length;i++) chapters[i].t=collapseTitle(chapters[i].t);
     return chapters;
@@ -2009,8 +2178,23 @@ function dlBytes(name,data,mime,bom){
   document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
-function fileNameBase(book){
-  const stem=Core.safeFileName(book.title||book.name.replace(/\.(txt|text)$/i,""),70,T("kNone"));
+function fileNameBase(book,n){
+  const title=book.title||book.name.replace(/\.(txt|text)$/i,"");
+  const patEl=$("savPattern");
+  const pat=(patEl?patEl.value:"").trim();
+  let stem;
+  if(pat){
+    /* 模板：留空就用书名（老行为），填了就按模板展开。
+       序号两位补零；作者为空时模板可能留下 " - 书名" 这种头重脚轻的名字，掐掉首尾分隔符。 */
+    stem=pat
+      .replace(/\{书名\}|\{标题\}|\{title\}|\{name\}/g,title)
+      .replace(/\{作者\}|\{author\}/g,book.author||"")
+      .replace(/\{序号\}|\{index\}|\{n\}/g,n?String(n).padStart(2,"0"):"")
+      .replace(/^[\s_\-·—]+|[\s_\-·—]+$/g,"");
+  }else{
+    stem=title;
+  }
+  stem=Core.safeFileName(stem,70,T("kNone"));
   const sufEl=$("savSuffix");
   const suf=Core.safeFileName((sufEl?sufEl.value:"").trim().replace(/^\.+/,""),12,"");
   return stem+suf;
@@ -2033,12 +2217,15 @@ function applyCapability(){
   if(sub) sub.textContent = CUR==="zh" ? "可多选 · 批量导入" : "Multi-select · batch import";
 }
 function applyStatic(){
-  document.querySelectorAll("[data-k]").forEach(el=>{const k=el.dataset.k;if(k&&(k in TX()))el.textContent=T(k);});
-  const langBtn=$("btnLang");
-  langBtn.textContent = CUR==="zh" ? "EN" : "中文";
-  langBtn.title = CUR==="zh" ? "Switch to English" : "切换到中文";
-  document.documentElement.lang = CUR==="zh"?"zh-CN":"en";
-  applyCapability();
+document.querySelectorAll("[data-k]").forEach(el=>{const k=el.dataset.k;if(k&&(k in TX()))el.textContent=T(k);});
+const langBtn=$("btnLang");
+langBtn.textContent = CUR==="zh" ? "EN" : "中文";
+langBtn.title = CUR==="zh" ? "Switch to English" : "切换到中文";
+/* 文件名模板的示例占位符跟着语言走，不然英文界面上摆一个中文示例 */
+const sp=$("savPattern");
+if(sp) sp.placeholder = CUR==="zh" ? "{序号}_{书名}" : "{n}_{title}";
+document.documentElement.lang = CUR==="zh"?"zh-CN":"en";
+applyCapability();
 }
 function goStep(i){
   St.curStep=i;
@@ -2120,11 +2307,42 @@ async function dropFilesToLib(fileList,isDir){
 
 /* ================= 书库：列表事件 ================= */
 function selectedBooks(){return St.books.filter(b=>b.sel);}
+
+/* 双击书名/作者就地改。只改书库里的显示名与导出元数据，不动原文件。 */
+function editMeta(i,which){
+  const b=St.books[i];if(!b)return;
+  const tr=$("libTbl").querySelector('tr[data-i="'+i+'"]');if(!tr)return;
+  const cell=tr.querySelector(which==="author"?"td.auth":"td.name");if(!cell)return;
+  const cur=which==="author"?(b.author||""):(b.title||b.name);
+  cell.textContent="";
+  const ip=document.createElement("input");
+  ip.type="text";ip.value=cur;ip.className="inlineEdit";
+  cell.appendChild(ip);ip.focus();ip.select();
+  let done=false;
+  const commit=ok=>{
+    if(done)return;done=true;
+    const v=ip.value.trim();
+    if(ok&&v){if(which==="author")b.author=v;else b.title=v;}
+    renderLib();
+  };
+  ip.addEventListener("keydown",e=>{
+    if(e.key==="Enter"){e.preventDefault();commit(true);}
+    else if(e.key==="Escape"){e.preventDefault();commit(false);}
+  });
+  ip.addEventListener("blur",()=>commit(true));
+}
+
 function bindLib(){
   $("libTbl").addEventListener("change",e=>{
     const ch=e.target.closest("input[data-sel]");if(!ch)return;
     const tr=ch.closest("tr");if(!tr)return;
     const b=St.books[+tr.dataset.i];if(b){b.sel=ch.checked;refreshLibInfo();refreshOutInfo();}
+  });
+  $("libTbl").addEventListener("dblclick",e=>{
+    const td=e.target.closest("td");if(!td)return;
+    const tr=td.closest("tr[data-i]");if(!tr)return;
+    if(td.classList.contains("name"))editMeta(+tr.dataset.i,"title");
+    else if(td.classList.contains("auth"))editMeta(+tr.dataset.i,"author");
   });
   $("btnSelAll").onclick=()=>{St.books.forEach(b=>b.sel=true);renderLib();};
   $("btnSelInv").onclick=()=>{St.books.forEach(b=>b.sel=!b.sel);renderLib();};
@@ -2220,7 +2438,9 @@ async function previewClean(){
   $("btnCleanPrev").disabled=true;
   try{
     const raw=await bookText(b);
-    const r=Core.cleanText(raw,rules,true,St.customRules);
+    const clog=[];
+    const r=Core.cleanText(raw,rules,true,St.customRules,clog);
+    St._cleanLog=clog;
     /* 两条段落修复默认关，关着的时候也要提示“文件里有几处”，否则用户以为没事 */
     let tip='';
     if(!rules.includes("punct")||!rules.includes("unwrap")){
@@ -2256,6 +2476,56 @@ async function previewClean(){
   }catch(e){setMsgHint($("cleanInfo"),T("noEpubErr").replace("{e}",e.message));}
   $("btnCleanPrev").disabled=false;
 }
+/* 把「清洗到底动了哪几行」摊开：敢开清洗的前提是能看见删了什么 */
+function showCleanLog(){
+  const rows=St._cleanLog||[];
+  if(!rows.length){setMsgHint($("cleanInfo"),T("cleanLogEmpty"));return;}
+  const ACT={drop:T("actDrop"),cut:T("actCut"),fix:T("actFix")};
+  const WHY={url:T("whyUrl"),site:T("whySite"),ad:T("whyAd"),nav:T("whyNav"),
+             moji:T("whyMoji"),blank:T("whyBlank"),custom:T("whyCustom"),jsdup:T("whyJsdup")};
+  let h='<div class="hint" style="margin-bottom:6px">'+esc(T("cleanLogHint"))+'</div>';
+  h+='<div style="max-height:52vh;overflow:auto"><table class="tbl"><thead><tr>'
+    +'<th style="width:60px">'+esc(T("colLogNo"))+'</th>'
+    +'<th style="width:90px">'+esc(T("colLogAct"))+'</th>'
+    +'<th style="width:100px">'+esc(T("colLogWhy"))+'</th>'
+    +'<th>'+esc(T("colLogSrc"))+'</th><th>'+esc(T("colLogDst"))+'</th>'
+    +'</tr></thead><tbody>';
+  for(const r of rows){
+    h+='<tr><td>'+(r.ln||"-")+'</td><td>'+esc(ACT[r.act]||r.act)+'</td>'
+      +'<td>'+esc(WHY[r.why]||r.why)+'</td>'
+      +'<td style="max-width:380px;word-break:break-all">'+esc(r.src||"")+'</td>'
+      +'<td style="max-width:300px;word-break:break-all">'+esc(r.dst||"")+'</td></tr>';
+  }
+  h+='</tbody></table></div>';
+  openModal(T("cleanLogTitle").replace("{0}",rows.length),h,
+    '<button class="btn ghost" data-x="1">'+esc(T("closeX"))+'</button>');
+}
+$("btnCleanLog").onclick=showCleanLog;
+
+/* 正则改了先等 400 毫秒再数，别每敲一个字就扫一遍整本书 */
+let _reHitT=0;
+async function countReHits(){
+  const el=$("reHits");if(!el)return;
+  const pat=($("chapRegex").value||"").trim();
+  if(!pat){el.textContent="";return;}
+  let rx;try{rx=new RegExp(pat);}catch(e){el.textContent=T("reHitsBad");return;}
+  const b=chapBookObj();if(!b){el.textContent="";return;}
+  let text=b._clean;
+  if(text===undefined){
+    try{text=await bookText(b);}catch(e){el.textContent="";return;}
+  }
+  let n=0;
+  for(const ln of String(text).split(/\r\n|\r|\n/)){
+    const t=ln.trim();
+    if(t&&rx.test(t))n++;
+  }
+  el.textContent=n?T("reHits").replace("{0}",n):T("reHitsNone");
+}
+$("chapRegex").addEventListener("input",()=>{
+  clearTimeout(_reHitT);
+  _reHitT=setTimeout(countReHits,400);
+});
+
 async function applyClean(){
   const rules=activeRuleIds();
   const sel=selectedBooks();
@@ -2381,9 +2651,15 @@ async function tryChapters(){
     const rules=activeRuleIds();
     if(rules.length) raw=Core.cleanText(raw,rules,false,St.customRules).text;
   }
+  /* 手动切点是按行号记的：文本长度变了说明清洗规则动过，旧行号已经错位 */
+  if(b._chapForced&&b._chapForced.size&&b._chapForcedLen!==raw.length){
+    b._chapForced=new Set();
+    log(T("forceReset"));
+  }
+  b._chapForcedLen=raw.length;
   let chs;
-  try{chs=Core.splitChapters(raw,custom);}catch(e){setMsgHint($("chapInfo"),T("chBadRegex"));return;}
-  window._lastTry={chs,b};
+  try{chs=Core.splitChapters(raw,custom,b._chapForced);}catch(e){setMsgHint($("chapInfo"),T("chBadRegex"));return;}
+  window._lastTry={chs,b,raw};
   renderChapList(chs);
   $("chapInfo").textContent=fill(T("chTryDone"),{n:chs.length,c:fmtNum(Core.countChars(raw))});
   log(fill(T("logChapped"),{name:b.title||b.name,n:chs.length})+"（试分）");
@@ -2391,14 +2667,70 @@ async function tryChapters(){
 function renderChapList(chs){
   const box=$("chapList");box.innerHTML="";
   if(!chs||!chs.length){box.innerHTML='<div class="hint">'+esc(T("chEmpty"))+'</div>';return;}
+  const bk=(window._lastTry||{}).b;
+  const forced=(bk&&bk._chapForced)||null;
   chs.slice(0,400).forEach((c,i)=>{
     const d=document.createElement("div");d.className="ch";
-    d.textContent=(i+1)+". "+c.t+"（"+fmtNum(Core.countChars(c.b))+"字）";
-    d.title=c.t;box.appendChild(d);
+    const isForced=forced&&c.a!==undefined&&forced.has(c.a);
+    d.innerHTML=(i+1)+". "+esc(c.t)+"（"+fmtNum(Core.countChars(c.b))+"字）"
+      +' <button class="btn ghost sm" data-ln="'+i+'">'+esc(T("bChapLines"))+'</button>';
+    if(isForced)d.style.color="#C0561F";        /* 手动切点：橙色，与桌面版一致 */
+    d.title=c.t;
+    const btn=d.querySelector("button");
+    if(btn)btn.onclick=()=>showChapLines(i);
+    box.appendChild(d);
   });
   if(chs.length>400){const d=document.createElement("div");d.className="hint";
     d.textContent="… 共 "+chs.length+" 章，仅展示前 400";box.appendChild(d);}
 }
+/* 把某一章的正文摊开（带绝对行号），点一行就能从那里另起一章。
+   自动分章总有啃不动的书，这时候让人自己点一行最省事。 */
+function showChapLines(idx){
+  const t=window._lastTry;
+  if(!t||!t.chs||!t.chs[idx])return;
+  const c=t.chs[idx];
+  if(c.a===undefined){setMsgHint($("chapInfo"),T("chapLinesHint"));return;}
+  const lines=String(t.raw||"").split(/\r\n|\r|\n/);
+  let h='<div class="hint" style="margin-bottom:6px">'+esc(T("chapLinesHint"))+'</div>';
+  h+='<div style="max-height:50vh;overflow:auto"><pre style="white-space:pre;line-height:1.6">';
+  for(let i=c.a;i<=Math.min(c.e,lines.length-1);i++){
+    h+='<span class="lnrow" data-i="'+i+'" style="cursor:pointer;display:block">'
+      +String(i+1).padStart(5," ")+' | '+esc(lines[i]||"")+'</span>';
+  }
+  h+='</pre></div>';
+  const title=T("chapLinesTitle").replace("{0}",c.t)
+    .replace("{1}",c.a+1).replace("{2}",c.e+1);
+  const id=openModal(title,h,
+    '<button class="btn b1" data-force="1">'+esc(T("bForceHere"))+'</button>'
+    +'<button class="btn ghost" data-x="1">'+esc(T("closeX"))+'</button>');
+  const d=document.getElementById(id);
+  let pick=c.a;
+  d.querySelectorAll("span.lnrow").forEach(sp=>{
+    sp.onclick=()=>{
+      d.querySelectorAll("span.lnrow").forEach(x=>x.style.background="");
+      sp.style.background="#E8F0FE";
+      pick=+sp.dataset.i;
+    };
+  });
+  d.addEventListener("click",e=>{
+    if(!e.target.dataset.force)return;
+    if(pick<=c.a)return;              /* 第一行本来就是章开头，不用再切 */
+    const b=t.b;
+    if(!(b._chapForced instanceof Set))b._chapForced=new Set(b._chapForced||[]);
+    b._chapForced.add(pick);
+    b._chapForcedLen=String(t.raw||"").length;
+    closeModal(id);
+    tryChapters();
+  });
+}
+
+$("btnForceClear").onclick=()=>{
+  const b=chapBookObj();
+  if(!b||!b._chapForced)return;
+  b._chapForced=new Set();
+  tryChapters();
+};
+
 function applyChapters(){
   const t=window._lastTry;
   if(!t){$("chapInfo").textContent=T("chApplyNeed");return;}
@@ -2574,6 +2906,28 @@ function refreshSavHint(){
   hint.textContent = on
     ? T("savHintInplace")+(St.rootHandle?"":" · "+T("savHintNoDir"))
     : T("savHintCopy");
+  refreshDirHint();
+}
+/* 目录句柄的写入权限：granted 直接用；prompt 当场要一次（靠点击的「用户激活」）；
+   denied 要也要不到。返回 {ok,state}。 */
+async function dirPerm(h,mode){
+  const m=mode||"readwrite";
+  if(!h)return{ok:false,state:"none"};
+  if(typeof h.queryPermission!=="function")return{ok:true,state:"unknown"};
+  let st;
+  try{ st=await h.queryPermission({mode:m}); }catch(e){ return {ok:true,state:"unknown"}; }
+  if(st==="granted")return{ok:true,state:st};
+  if(st==="denied")return{ok:false,state:st};
+  try{ const r=await h.requestPermission({mode:m}); return {ok:r==="granted",state:r}; }
+  catch(e){ return {ok:false,state:"prompt",err:e}; }
+}
+function permWhy(pr){
+  const s=pr&&pr.state;
+  return s==="denied"?T("permDenied"):s==="none"?T("permNone"):T("permPrompt");
+}
+function refreshDirHint(){
+  const el=$("dirHint");if(!el)return;
+  el.textContent = St.saveDir ? fill(T("dirSet"),{f:St.saveDirName||"…"}) : (canDir?T("dirNone"):"");
 }
 async function ensureCleaned(b){
   const raw=await bookText(b);
@@ -2592,7 +2946,7 @@ async function chaptersFor(b){
   const chs=reOk?Core.splitChapters(cleaned,custom||undefined):Core.splitChapters(cleaned);
   return chs;
 }
-function fileBaseName(b){return fileNameBase(b);}
+function fileBaseName(b,n){return fileNameBase(b,n);}
 
 async function runExport(){
   if(St.busy)return;
@@ -2608,18 +2962,28 @@ async function runExport(){
   if(inplace&&!St.rootHandle){showMsg("outMsg","warn",T("needRootDir"));return;}
   if(inplace&&!fmts.includes("txt")){showMsg("outMsg","warn",T("inplaceNoTxt"));return;}
   if(inplace&&!activeRuleIds().length){showMsg("outMsg","warn",T("inplaceNoRule"));return;}
-  if(inplace){
-    try{
-      const p=await St.rootHandle.queryPermission({mode:"readwrite"});
-      if(p!=="granted"){
-        const r=await St.rootHandle.requestPermission({mode:"readwrite"});
-        if(r!=="granted"){showMsg("outMsg","warn",T("needWritePerm"));return;}
-      }
-    }catch(e){ showMsg("outMsg","warn",T("needWritePerm"));return; }
+  /* 权限必须在点击的同一拍里确认：Chrome 只认这一次「用户激活」，
+     等章节生成完再问，requestPermission 会被拒，getFileHandle 直接抛
+     NotAllowedError（The request is not allowed by the user agent…）。
+     刷新页面后从 IndexedDB 恢复的句柄一定是 prompt 态，这一步不能省。 */
+  let toDir=!!St.saveDir;
+  let dir=St.saveDir;
+  let dirBad="";
+  if(toDir){
+    const pr=await dirPerm(dir,"readwrite");
+    if(!pr.ok){ dirBad=permWhy(pr); toDir=false; dir=null; }
   }
-  const toDir=!!St.saveDir;
-  const dir=St.saveDir;
-  showMsg("outMsg","ok",fill(T("runStart"),{n:sel.length})+(toDir?" → 📁 "+esc(St.saveDirName):""));
+  if(inplace){
+    const pr=await dirPerm(St.rootHandle,"readwrite");
+    if(!pr.ok){ showMsg("outMsg","warn",T("needWritePerm")); return; }
+  }
+  if(dirBad){
+    log("⚠ "+fill(T("dirFallback"),{why:dirBad})+"（protocol="+location.protocol+" secure="+isSecureContext+"）");
+    log("  "+T("dirFallbackHint"));
+  }
+  showMsg("outMsg",dirBad?"warn":"ok",fill(T("runStart"),{n:sel.length})
+    +(toDir?" → 📁 "+esc(St.saveDirName):"")
+    +(dirBad?(" · "+fill(T("dirFallback"),{why:dirBad})):""));
   St.busy=true;refreshLibInfo();
   const pb=$("progBar");pb.style.display="block";pb.firstElementChild.style.width="0%";
   const tb=$("outTbl");const L=TX();
@@ -2634,7 +2998,7 @@ async function runExport(){
     pb.firstElementChild.style.width=((i/sel.length)*100)+"%";
     try{
       if(skipDup&&b._exported){skip++;tdS.textContent=T("dupYes");continue;}
-      const base=fileBaseName(b);
+      const base=fileBaseName(b,i+1);
       const chapters=await chaptersFor(b);
       const files=[];
       if(fmts.includes("epub")){
@@ -2658,7 +3022,17 @@ async function runExport(){
         log(T("logInplace").replace("{f}",r2.name)+(r2.bak?T("logBakDone").replace("{f}",r2.bak):T("logBakSkip")));
       }
       if(files.length){
-        if(toDir){for(const f of files){const t=await writeToDir(dir,f.name,f.data);done.push(t);log(T("saved").replace("{f}",t));}}
+        if(toDir){
+          for(const f of files){
+            try{const t=await writeToDir(dir,f.name,f.data);done.push(t);log(T("saved").replace("{f}",t));}
+            catch(e){
+              const m=(e&&e.message)||String(e);
+              log("⚠ 写入文件夹失败："+m+" — 这一本改为浏览器下载");
+              toDir=false;dirBad=dirBad||m;
+              dlBytes(f.name,f.data,f.mime,false);fileN++;done.push(f.name);await sleep(150);
+            }
+          }
+        }
         else{for(const f of files){dlBytes(f.name,f.data,f.mime,false);fileN++;done.push(f.name);await sleep(150);}}
       }
       b._exported=true;
@@ -2674,7 +3048,9 @@ async function runExport(){
   pb.firstElementChild.style.width="100%";
   await sleep(300);pb.style.display="none";
   St.busy=false;refreshLibInfo();refreshModeHint();
-  showMsg("outMsg",fail?"warn":"ok",fill(T("runDone"),{ok,fail})+(skip?(" · "+fill(T("runSkipDup"),{n:skip})):""));
+  showMsg("outMsg",(fail||dirBad)?"warn":"ok",fill(T("runDone"),{ok,fail})
+    +(skip?(" · "+fill(T("runSkipDup"),{n:skip})):"")
+    +(dirBad?(" · "+T("dirFellBack")+" · "+T("dirFallbackHint")):""));
   log(fill(T("runDone"),{ok,fail}));
   if(!toDir&&ok&&fileN) log(T("dlMulti").replace("{n}",fileN));
   if(inplace&&ok){
@@ -2735,20 +3111,47 @@ async function writeBackBook(b,text){
 }
 async function saveDirFlow(){
   if(St.busy)return;
-  let dh;
+  if(!canDir){ showMsg("outMsg","warn",T("dirNoApi")); return; }
+  let dh=null;
   try{ dh=await window.showDirectoryPicker({mode:"readwrite",id:"deshelf-out"}); }
-  catch(e){ try{dh=await window.showDirectoryPicker({mode:"read",id:"deshelf-out"});}catch(e2){return;} }
+  catch(e){
+    if(e&&e.name==="AbortError")return;            /* 用户点了取消，不算出错 */
+    const m=(e&&e.message)||String(e);
+    showMsg("outMsg","warn",T("dirPickFail")+esc(m));
+    log("⚠ "+T("dirPickFail")+m+"（protocol="+location.protocol+" secure="+isSecureContext+"）");
+    return;
+  }
+  const pr=await dirPerm(dh,"readwrite");
   St.saveDir=dh;St.saveDirName=dh.name;
   await idbSet("saveDir",dh);
-  showMsg("outMsg","ok",T("saved").replace("{f}","📁 "+dh.name)+" — "+T("saveAllDone").replace("{n}",""));
-  log("输出目录已设为："+dh.name);
+  refreshDirHint();
+  if(pr.ok){
+    showMsg("outMsg","ok",fill(T("dirOk"),{f:esc(dh.name)}));
+    log("输出目录已设为："+dh.name);
+  }else{
+    showMsg("outMsg","warn",T("dirRO")+" · 📁 "+esc(dh.name));
+    log("⚠ "+T("dirRO")+"："+dh.name+"（protocol="+location.protocol+" secure="+isSecureContext+"）");
+  }
 }
 
 /* ================= 语言 / 模态 ================= */
 function setLang(l){CUR=l;cfgSet("lang",l);applyStatic();buildRules();renderLib();refreshChapMsg();refreshThemeSelect();refreshCoverSelect();}
 function bindTop(){
   $("btnLang").onclick=()=>setLang(CUR==="zh"?"en":"zh");
-  $("btnAbout").onclick=()=>openModal(T("aboutTitle"),TX().aboutBody);
+  $("btnAbout").onclick=()=>{
+    const id=openModal(T("aboutTitle"),TX().aboutBody,
+      '<button class="btn ghost" id="btnRepoPage">'+esc(T("bOpenRepo"))+'</button>'
+      +'<button class="btn ghost" id="btnUpdChk">'+esc(T("bCheckUpd"))+'</button>'
+      +'<button class="btn b2" id="btnUpdDl" style="display:none">'+esc(T("bGoDl"))+'</button>');
+    const box=document.getElementById(id);
+    const tip=document.createElement("div");
+    tip.id="updTip";
+    tip.style.cssText="margin-top:10px;font-size:12px;color:var(--muted);line-height:1.6";
+    box.querySelector(".db").appendChild(tip);
+    box.querySelector("#btnRepoPage").onclick=()=>dsOpenRepo();
+    box.querySelector("#btnUpdChk").onclick=()=>dsCheckUpd(tip);
+    box.querySelector("#btnUpdDl").onclick=()=>dsOpenRepo(DS_REPO_DL);
+  };
   $("btnHelp").onclick=()=>openModal(T("helpTitle"),TX().helpBody);
 }
 function bindRulesPack(){
@@ -2776,6 +3179,8 @@ function bindSteps(){
   const ip=$("optInplace"),sf=$("savSuffix");
   if(ip) ip.onchange=()=>{cfgSet("inplace",ip.checked?"1":"0");refreshSavHint();};
   if(sf) sf.oninput=()=>{cfgSet("savSuffix",sf.value);};
+  const sp=$("savPattern");
+  if(sp) sp.oninput=()=>{cfgSet("savPattern",sp.value);};
   const thEl=$("selTheme"),cvEl=$("selCover");
   if(thEl) thEl.onchange=()=>cfgSet("theme",thEl.value);
   if(cvEl) cvEl.onchange=()=>cfgSet("cover",cvEl.value);
@@ -2787,6 +3192,7 @@ async function boot(){
   if(savedLang==="en"||savedLang==="zh")CUR=savedLang;
   applyStatic();bindNav();bindLib();bindDrop();bindTop();bindSteps();bindRulesPack();buildRules();
   if(cfgKey("savSuffix")!==null&&$("savSuffix")) $("savSuffix").value=cfgKey("savSuffix");
+  if(cfgKey("savPattern")!==null&&$("savPattern")) $("savPattern").value=cfgKey("savPattern");
   if(cfgKey("inplace")==="1"&&$("optInplace")) $("optInplace").checked=true;
   refreshThemeSelect();refreshCoverSelect();
   try{
@@ -2816,7 +3222,7 @@ async function boot(){
   }
   // 恢复输出目录授权
   const sd=await idbGet("saveDir");
-  if(sd){St.saveDir=sd;try{St.saveDirName=sd.name;}catch(e){}}
+  if(sd){St.saveDir=sd;try{St.saveDirName=sd.name;}catch(e){}refreshDirHint();}
   // 初始日志
   log("卷帙 DeShelf Web v1.0 就绪。"+(canDir?"（本浏览器支持目录模式）":"（本浏览器不支持目录模式，将使用文件/拖拽模式）"));
 }

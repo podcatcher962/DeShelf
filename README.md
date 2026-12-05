@@ -2,6 +2,28 @@
 
 > 本地 TXT 整理工具 — 扫描 · 清洗 · 分章 · **导出 EPUB / TXT**
 >
+> **v1.6.0** · 三件让「敢开清洗」和「分章准」的事。
+>
+> **① 乱码只抹乱码，不再整行删。** 以前一行里只要有一个替换符（`U+FFFD`）或私用区字符，整行就被丢掉——读者少的是半句话。现在只把那些字符抹掉，正文原样留下；整行抹完一个字不剩才删。清洗页多了「看删了什么」：逐条列出第几行、什么动作、什么原因、原文和处理后，选中可以复制。敢开清洗，前提是能看见到底删了什么。
+>
+> **② 章号认得歪写法。** 逐位读法（`第四八二章` = 482）、省「一」（`一百十` = 110）、带零（`一千零二` = 1002）、万/亿。以前这几种取不到号码，判重时退化成字符串比较，本该认成同一章的认不出，界面上的「第几章重复」也就跟着冒出来。
+>
+> **③ 序章、楔子、尾声、番外不占号，也不和「第N章」拼。** 目录连排时以前会拼出「序章 第一章」，现在各走各的；「作者的话」「请假条」这类插页不打断连号。卷 + 章（`第一卷 第一章`）的层级照旧保留，不压平。
+>
+> 顺手两件：分章页的正则输入框下面实时显示「正则命中 N 行」，写错当场说「正则无效」，不用先点试分再猜；双击章节列表能打开该章正文（带绝对行号），点一行按「从这一行起另起一章」就切成两章，手动切点标成橙色，可以一键清掉——自动分章啃不动的书，用这个比改正则快。
+>
+> 网页版另修了一个会卡住导出的坑：选好输出文件夹后，如果浏览器没确认写入权限（刷新页面后必然如此——
+> 句柄是从浏览器存储里恢复的，权限状态回到「待确认」），以前每一本都报
+> `getFileHandle … The request is not allowed by the user agent or the platform in the current context.`，一本也出不来。
+> 现在点「开始处理」的当下就要一次权限（浏览器只认这一次点击）；要不到就改为浏览器下载，日志里写清是
+> 「还没确认」还是「已拒绝」，并提示重新选一次即可。单本写盘中途失败也只降级这一本，不会带塌整批。
+>
+> 桌面版没有这个问题（走原生路径，没有浏览器那套权限模型），但同一个症状它也有：输出目录是只读共享、
+> 或者掉线的网络盘时，`makedirs` 照样成功，然后每本书各抛一次同样的 `OSError`，47 本刷 47 条堆栈，
+> 还看不出是同一个原因。现在开跑前先试写一次，写不进去就一条日志说清（路径 + 系统给的原因）并停手。
+>
+> 验证：核心 43 项、界面 29 项、桌面/网页两版一致性 12 项、网页写盘权限 22 项、桌面输出目录 13 项，全过。5 本真实样本（凡人修仙传、斗破苍穹 ×2、诡秘之主、合并本）新旧逐本对比，**章数、字数、删行数完全一致**，没有把原来好的书改坏。桌面版与网页版同一套判据，逐条比对结果相同。
+>
 > **v1.5.9** · 上一版还漏了一种写法：**章节号和标题本来就挤在同一行**，而且标题里又带了一次章号，像
 > `第1章 第1章:走向他的被窝`。盗版站导出目录常这么排。上一版只处理「标题写两行」的情况，
 > 这种一行里自带两遍章号的，原样进了界面，读者看到的还是「第几章重复」。
@@ -89,19 +111,33 @@
 你硬盘上躺着几百本从各处下载的 TXT：编码有的是 GBK 有的是 UTF-8，打开全是乱码；正文里夹着
 "请收藏本站""本章未完"这类推广行；章节没有目录，丢进阅读器里是一整坨；同一个文件还下重了好几份。
 
-卷帙就是把这批"野生 TXT"变成能直接读的书的流水线工具。它**不下载、不上传、不联网**，
-只处理你本机已有的文件。
+卷帙就是把这批"野生 TXT"变成能直接读的书的流水线工具。它**不下载、不上传**，
+只处理你已有的文件——文件在本机硬盘上，或者在你自己家的 NAS / 网盘里都行。
 
 ### 功能
 
 | 步骤 | 做什么 |
 |---|---|
-| **1 扫描入库** | 递归扫描目录，自动识别编码（GBK / UTF-8 / UTF-8 BOM / UTF-16），统计字数，按内容 MD5 标出重复文件 |
+| **1 扫描入库** | 递归扫描目录，自动识别编码（GBK / UTF-8 / UTF-8 BOM / UTF-16），统计字数，按内容 MD5 标出重复文件。**书库可以在 NAS 或网盘上**（见下） |
 | **2 批量清洗** | 勾选规则后一键清洗：网址行、站点宣传行、翻页导航残留、乱码行、**标点单独占一行**（默认关，省略号/破折号独占一行不动）、**合并句中断行**（默认关）、空行压缩、全角转半角、段落缩进。可先预览前后对比 |
 | **3 智能分章** | 内置中文网文章节规则库，也支持自定义正则。分完直接在列表里看章节目录 |
-| **4 导出分发** | 导出 EPUB（带完整目录）、合并 TXT、分章 TXT。清洗结果可选择输出到新目录、原地覆盖（先备份 .bak）或不落盘 |
+| **4 导出分发** | 导出 EPUB（带完整目录）、合并 TXT、分章 TXT。清洗结果可选择输出到新目录、原地覆盖（先备份 .bak）或不落盘。**导出文件名可用模板**：`{书名}` `{作者}` `{序号}`，留空就用书名 |
 
-其它：目录记忆、扫描索引缓存（秒开）、书单导出 CSV、按内容指纹找出重复文件。
+其它：目录记忆、扫描索引缓存（秒开）、书单导出 CSV、按内容指纹找出重复文件、**双击书库里的书名或作者直接改**（只改显示名与导出用的元数据，不动原文件）。
+
+### 书在 NAS / 网盘上（SMB · WebDAV）
+
+顶栏「网络…」一次填地址，之后就是普通书库，扫描 / 清洗 / 分章 / 导出全部照旧。
+
+| | 怎么填 | 说明 |
+|---|---|---|
+| **SMB**（局域网共享） | `\\NAS\books` 或 `smb://NAS/books` | Windows 原生路径，零额外依赖。需要账号时填用户名密码，走系统 `net use` 建一次连接，**不写注册表、不存密码** |
+| **WebDAV**（坚果云 / Nextcloud / 群晖等） | `https://dav.example.com/dav/书库/` | 只列 `.txt` / `.text`，下载到本机缓存再整理；缓存镜像远程层级，列表里显示的就是你在网盘里看到的路径 |
+
+- **只读**：不会改远程文件，整理结果存在本机（默认在缓存目录旁建 `_卷帙整理`）。
+- 自签证书的 NAS 勾一下「忽略证书校验」即可。
+- 索引写在书库目录里，SMB 上多台机器打开同一个书库能共用同一份索引。
+- 网页版做不到这件事（浏览器碰不到 SMB / WebDAV），所以网页版书库页有一行提示。
 
 ### 为什么要转 EPUB
 
@@ -157,7 +193,8 @@ Mac 上用 Chrome / Edge 打开，可以授权整个文件夹、把结果写回�
 
 ### 本版实测
 
-每次发版前跑完整回归，下面是 v1.5.5 的实际结果（数字来自仓库里的测试脚本，不是估算）：
+每次发版前跑完整回归，下面是实测结果（数字来自仓库里的测试脚本，不是估算。其中「浏览器冒烟」「网页写盘」
+「桌面输出目录」三行是 v1.6.0 复跑的，其余为 v1.5.5 那轮的记录）：
 
 | 测试 | 覆盖什么 | 结果 |
 |---|---|---|
@@ -165,7 +202,9 @@ Mac 上用 Chrome / Edge 打开，可以授权整个文件夹、把结果写回�
 | 网页核心 | `tools/test_web_core.mjs`：分章 / 清洗 / 简繁 / 导出逻辑 | 56 项通过 |
 | 端到端 | 6 本真实样本走完「扫描 → 清洗 → 分章 → 导出」 | 62 项通过 |
 | 网页 EPUB | `test_web_epub.js`：用 epub.js 反向解析产物 | 36 项通过 |
-| 浏览器冒烟 | `smoke_web_browser.mjs`：headless 真浏览器点界面 | 23 项通过 |
+| 浏览器冒烟 | `smoke_web_browser.mjs`：headless 真浏览器点界面 | 31 项通过 |
+| 网页写盘 | `smoke_web_dirperm.mjs`：文件夹授权/掉权限/被拒/中途失败四种状态各导出一次 | 22 项通过 |
+| 桌面输出目录 | `_test_outdir_163.py`：目录不可写 / 可写各跑一次真实导出 | 13 项通过 |
 | 分章边界 | 标题与正文挤一行、副标题、引号结尾、正文提及章号等 10 种写法 | 10 项通过 |
 | 真实书 | 反馈的那本 81 万字：桌面版与网页版各跑一遍，核章号是否连续、有无假章 | 旧 81 章 → 新 106 章，缺号 0 |
 
@@ -181,20 +220,32 @@ Mac 上用 Chrome / Edge 打开，可以授权整个文件夹、把结果写回�
 - 简体行 0 误删；
 - 22 000 行耗时 1.21 秒（单线程）。
 
-产物：`DeShelf-v1.5.9.exe` 14.87 MB（PyInstaller onefile），网页版单文件 0.16 MB，均不联网。
+产物：`卷帙.exe` 15.63 MB（PyInstaller onefile），网页版单文件 0.16 MB。
+
+**联网说明（两处，都由你主动按下）**：
+
+| 动作 | 什么时候联网 | 发出去什么 |
+|---|---|---|
+| 关于页「检查更新」 | 你点它才发一次 GET | 只发一个 User-Agent（软件名+版本），不带书稿、路径、机器信息 |
+| 顶栏「网络…」 | 你填了地址并点「连接并扫描」 | 只向你填的那一个地址发请求；**只读**，书稿下载到本机缓存，整理结果写本地，不回写远程 |
+
+除此之外全程离线。不装服务、不开端口、不后台常驻联网。
 
 ### 免责声明
 
-卷帙是一款纯本地文本整理工具：不联网、不下载、不上传、不提供也不存储任何书籍内容，
-仅对用户本机已有的文件做清洗、分章与格式转换。使用者应确保所处理文件来源合法，
-因使用本工具产生的任何版权或法律问题由使用者自行承担。软件按"现状"提供，
-作者不对数据丢失或损坏承担责任；使用"原地覆盖"前请先确认备份。
+卷帙是一款文本整理工具：不下载、不上传、不提供也不存储任何书籍内容，
+仅对用户已有的文件做清洗、分章与格式转换。书库放在 NAS 或网盘上时，程序**只读**
+你填的那一个地址，整理结果存回本机；不会把你的书稿发给任何第三方。
+使用者应确保所处理文件来源合法，因使用本工具产生的任何版权或法律问题由使用者自行承担。
+软件按"现状"提供，作者不对数据丢失或损坏承担责任；使用"原地覆盖"前请先确认备份。
 
 ### 许可与署名
 
 本项目以 [MIT License](LICENSE) 发布：可以自由使用、修改、合并、再分发（含商业用途），不用付费，也不用事先告知。
 
 **唯一硬性条件：保留作者署名。** 任何副本或实质性部分都必须保留版权声明与完整的 MIT 许可文本——也就是仓库根目录的 `LICENSE`。你可以改代码、改软件名、闭源分发，但不能删掉 `Copyright (c) 2026 Lanlan Eternal`，也不能改成自己的名字后声称原创。二次分发（含打包进你自己的产品）时，请在「关于」页或随附文档里保留本署名与 MIT 全文。
+
+**欢迎 fork。** 卷帙本来就希望有人拿去改、改得更好——加功能、换界面、做自己的发行版，都不必先问。官方构建只在**本仓库的 Releases** 发布；其他账号下的同名项目由各自的作者维护，版本号与构建也由他们决定。这正是 MIT 许可给的自由，不是问题。
 
 引用时建议注明：`卷帙 DeShelf © 2026 永远的兰兰 (Lanlan Eternal)，MIT License`。
 
@@ -236,21 +287,61 @@ Mac 上用 Chrome / Edge 打开，可以授权整个文件夹、把结果写回�
 | 跨平台（Windows / macOS / Linux / 手机） | 仅 Windows | ✅ 任何带现代浏览器的设备 |
 | 中文 GBK 自动识别 | ✅ | ✅ |
 | 联机分享 / 在线使用 | ❌ | ✅ |
-| 离线纯本地 | ✅ | ✅ |
+| 不联网也能用 | ✅ | ✅ |
+| 网络书库（NAS / WebDAV） | ✅ | ❌ 浏览器碰不到网络路径 |
 
 如果只是想把几本 TXT 整理成能直接塞进电纸书的 EPUB，**Web 版完全够用**，连 Python 都不用装。
 需要批量"原地覆盖写回"原始文件时用桌面版 EXE。
 
 **自检通过**：
 - 核心纯逻辑 46/46 单测（编码识别 / 清洗 12 条规则（可加自定义） / 分章 / EPUB / ZIP）
-- 真实浏览器冒烟 18/18（Edge headless · 页面初始化 / 双语切换 / 文件入库 / 清洗 / 分章 / 导出）
-- 双语词典 125 键 + 125 键完全对齐
+- 真实浏览器冒烟 31/31（Edge headless · 页面初始化 / 双语切换 / 文件入库 / 清洗 / 分章 /
+  导出 / 文件名模板 / 双击改书名）
+- 桌面界面 29/29（已清洗内容窗口 / 正则命中计数 / 从预览建章 / 导出文件名模板 / 改书名作者）
+- 双语词典 281 键 + 281 键完全对齐
+- **WebDAV 33/33**：本地起一个真 WebDAV 服务器跑端到端——递归列目录、中文与空格文件名、
+  扩展名过滤、下载字节一致、缓存镜像层级、Basic 认证（对/错/无）、PUT 上传、404 与 401 的
+  中文提示、`../` 越界拦截（`_test_dav_163.py` + `tools/davtest_server.py`）
+- **SMB 19/19**：拿本机默认共享当真 SMB 环境，验证 `os.walk` / `scan_file` / 索引读写 /
+  输出目录建在共享上全链路通（`_test_smb_163.py`）
+- **网络书库界面 33/33**：按钮、类型切换、地址预填、记住的地址与用户名、密码不落盘、
+  书库列表显示远程路径（`_test_netui_163.py`）
+- **打包版 8/8**：`卷帙.exe --netcheck <地址>` 真连一次，确认 PyInstaller 没漏模块
+  （`_check_exe_net_163.py`）
 
 ---
 
 ## English
 
 > Local TXT organizing tool — scan · clean · split · **export EPUB / TXT**
+>
+> **v1.6.0** · Three things that make cleaning safe to switch on and chapters accurate.
+>
+> **1. Mojibake is stripped, not deleted.** Previously a single replacement character (`U+FFFD`) or private-use character cost you the whole line — half a sentence gone. Now only those characters are removed and the text stays; a line is dropped only when nothing printable is left. The cleaning tab also gained "What was removed": line number, action, reason, original and result, one row each, selectable and copyable. Turning cleaning on is only reasonable if you can see what it took out.
+>
+> **2. Chapter numbers accept the odd spellings.** Digit-by-digit readings (`第四八二章` = 482), a dropped 一 (`一百十` = 110), interior zeros (`一千零二` = 1002), and 万/亿. These used to resolve to nothing, so duplicate detection fell back to string comparison and missed chapters that were really the same number.
+>
+> **3. 序章 / 楔子 / 尾声 / 番外 carry no number and are no longer glued to a numbered heading.** A run of contents lines used to produce "序章 第一章"; now they stay separate. Interludes such as 作者的话 or 请假条 no longer break a numbering run. Volume-plus-chapter (`第一卷 第一章`) still keeps both levels.
+>
+> Two smaller ones: the chapter regex box now reports "N lines match" as you type, and says "invalid regex" right away instead of failing silently at preview time. Double-clicking a chapter opens its text with absolute line numbers; click a line, press "Start a new chapter here", and it is split there — manual cuts are shown in orange and can be cleared in one click. For books the automatic splitter cannot handle, that is faster than writing a regex.
+>
+> The web build also fixes an export blocker: after you pick an output folder, if the browser has not
+> confirmed write access — which is always the case after a reload, because the handle is restored from
+> browser storage with its permission back in "prompt" — every book used to fail with
+> `getFileHandle … The request is not allowed by the user agent or the platform in the current context.` and
+> nothing came out. The permission is now requested at the moment you click Start (the browser only honours
+> that click); if it cannot be obtained, the files download instead, and the log says whether access is
+> "not confirmed yet" or "denied", plus how to pick the folder again. A single write failure mid-run now
+> degrades that one book only, not the batch.
+>
+> The desktop build does not have that bug — it writes through native paths, with no browser permission
+> model — but it does have the same symptom: when the output folder is a read-only share or a network
+> drive that went away, `makedirs` still succeeds and then every book raises the same `OSError`, so 47
+> books produce 47 tracebacks that hide the single cause. It now writes a probe file first: if that
+> fails, one log line names the folder and the system reason, and nothing is processed.
+>
+> Verified: 43 core checks, 29 UI checks, 12 cross-implementation checks, 22 web write-permission
+> checks, 13 desktop output-folder checks, all passing. Five real samples (凡人修仙传, two 斗破苍穹 files, 诡秘之主, 合并本) compared old vs new: **chapter count, character count and removed-line count identical in every one** — nothing that worked before was broken. Desktop and web share the same rules and produce the same results case by case.
 >
 > **v1.5.9** · The previous build still missed one layout: the **chapter number and the title on the same line**, with the number repeated inside the title — `第1章 第1章:走向他的被窝`. Pirate-site exports of a contents page are often written exactly like that. 1.5.8 only handled titles split across two lines, so this shape went to the interface untouched and still read as "the chapter number repeats".
 >
@@ -328,20 +419,37 @@ You have hundreds of downloaded TXT files: mixed GBK / UTF-8 encodings that show
 promotional lines like "please bookmark this site" sprinkled through the text, no chapter structure,
 and the same book downloaded twice.
 
-DeShelf turns that pile of raw TXT into books you can actually read. It **never connects to the
-network** — no downloading, no uploading. It only touches files already on your machine.
+DeShelf turns that pile of raw TXT into books you can actually read. It **never downloads and never
+uploads** — it only touches files you already have, whether they sit on a local disk or on your own
+NAS / WebDAV drive.
 
 ### Features
 
 | Step | What happens |
 |---|---|
-| **1 Scan** | Recursively scans a folder, auto-detects encoding (GBK / UTF-8 / UTF-8 BOM / UTF-16), counts characters, flags duplicates by content MD5 |
+| **1 Scan** | Recursively scans a folder, auto-detects encoding (GBK / UTF-8 / UTF-8 BOM / UTF-16), counts characters, flags duplicates by content MD5. **The library can live on a NAS or WebDAV drive** (see below) |
 | **2 Clean** | Rule-based batch cleaning: URL lines, site promo lines, page-nav leftovers, mojibake lines, **punctuation alone on a line** (off by default; ellipsis/dash-only lines are never touched), **join mid-sentence line breaks** (off by default), blank-line compression, full-width to half-width, paragraph indent. Preview before applying |
 | **3 Chapters** | Built-in regex library for Chinese web-novel chapter headings, custom regex supported, live chapter preview |
-| **4 Export** | EPUB with a real table of contents, merged TXT, or one file per chapter. Cleaned text can go to a new folder, overwrite in place (with `.bak` backup), or not be saved at all |
+| **4 Export** | EPUB with a real table of contents, merged TXT, or one file per chapter. Cleaned text can go to a new folder, overwrite in place (with `.bak` backup), or not be saved at all. **Export file names can use a template**: `{title}` `{author}` `{n}` — leave it empty to use the book title |
 
 Also: remembers the last folder, caches the scan index for instant reload, exports the book list as CSV,
-finds duplicates by content fingerprint.
+finds duplicates by content fingerprint, and lets you **double-click a title or author in the library to edit it**
+(display name and export metadata only — the source file is untouched).
+
+### Books on a NAS or WebDAV drive (SMB · WebDAV)
+
+Fill the address once in **Network…** on the toolbar; after that it is an ordinary library — scan,
+clean, split and export all behave the same.
+
+| | Address format | Notes |
+|---|---|---|
+| **SMB** (LAN share) | `\\NAS\books` or `smb://NAS/books` | Native Windows path, no extra dependency. If it needs an account, the username/password go through `net use` once — **no registry write, no saved password** |
+| **WebDAV** (Nextcloud / Synology / etc.) | `https://dav.example.com/dav/books/` | Lists `.txt` / `.text` only, downloads into a local cache, then processes as usual. The cache mirrors the remote tree, so the path column shows what you see in your drive |
+
+- **Read-only**: remote files are never modified; results stay on your machine.
+- Self-signed NAS certificates: tick "Skip certificate check".
+- The index lives inside the library folder, so several machines opening the same SMB library share it.
+- The web version cannot do this (browsers cannot reach SMB / WebDAV); its library page says so.
 
 ### Why EPUB
 
@@ -395,8 +503,9 @@ The **Web version** `DeShelf.html` is also on the same Release page (source: `we
 
 ### What was actually tested
 
-The full suite runs before every release; these are the real numbers for v1.5.5, taken from the
-scripts in this repo rather than estimated:
+The full suite runs before every release; these are real numbers taken from the scripts in this repo
+rather than estimated. The “Browser smoke”, “Web write access” and “Desktop output folder” rows were
+re-run for v1.6.0; the rest date from the v1.5.5 round:
 
 | Suite | What it covers | Result |
 |---|---|---|
@@ -404,7 +513,9 @@ scripts in this repo rather than estimated:
 | Web core | `tools/test_web_core.mjs` — split / clean / script-dedupe / export logic | 56 checks pass |
 | End-to-end | six real books through scan → clean → split → export | 62 checks pass |
 | Web EPUB | `test_web_epub.js` — output re-parsed with epub.js | 36 checks pass |
-| Browser smoke | `smoke_web_browser.mjs` — a headless browser clicking the real UI | 23 checks pass |
+| Browser smoke | `smoke_web_browser.mjs` — a headless browser clicking the real UI | 31 checks pass |
+| Web write access | `smoke_web_dirperm.mjs` — export under four folder-permission states: granted, lapsed, denied, failing mid-run | 22 checks pass |
+| Desktop output folder | `_test_outdir_163.py` — one real export each against an unwritable and a writable folder | 13 checks pass |
 | Split edges | heading-and-body-on-one-line, subtitle colons, quote-ending headings, body text naming a chapter, 10 shapes | 10 checks pass |
 | Real book | the reported 810k-character book, run through both the desktop and the web core — chapter numbering and phantom-chapter check | 81 chapters → 106, no gaps |
 
@@ -424,22 +535,33 @@ and one traditional copy of each):
 - 0 simplified lines lost;
 - 22,000 lines processed in 1.21 s on a single thread.
 
-Artifacts: `DeShelf-v1.5.9.exe` 14.87 MB (PyInstaller onefile), web version 0.16 MB as a single file,
-both fully offline.
+Artifacts: `卷帙.exe` 15.63 MB (PyInstaller onefile), web version 0.16 MB as a single file.
+
+**Network access — two places, both user-initiated**:
+
+| Action | When it connects | What leaves your machine |
+|---|---|---|
+| About → "Check for updates" | only when you click it, one GET | just a User-Agent (app name + version); no manuscripts, paths or machine info |
+| Toolbar → "Network…" | only after you enter an address and press Connect | requests go to that one address only; **read-only**, files download to a local cache and results are written locally |
+
+Everything else is fully offline. No service, no open port, nothing running in the background.
 
 ### Disclaimer
 
-DeShelf is a purely local text-processing utility. It does not connect to the network, does not
-download or upload anything, and neither provides nor stores any book content — it only cleans,
-splits and converts files that already exist on the user's machine. Users are responsible for
-ensuring they have the legal right to process their files. Provided "as is"; the author is not
-liable for any data loss. Back up before using in-place overwrite.
+DeShelf is a text-processing utility. It does not download or upload anything, and neither provides
+nor stores any book content — it only cleans, splits and converts files the user already has.
+When the library sits on a NAS or WebDAV drive, the program **reads only** the one address you enter
+and writes results back to your own machine; your manuscripts are never sent to any third party.
+Users are responsible for ensuring they have the legal right to process their files. Provided
+"as is"; the author is not liable for any data loss. Back up before using in-place overwrite.
 
 ### License & attribution
 
 Released under the [MIT License](LICENSE): use, copy, modify, merge and redistribute freely, including commercially — no fee, and no need to ask first.
 
 **The one hard requirement is attribution.** Every copy or substantial portion must retain the copyright notice and the full MIT text (the `LICENSE` file at the repository root). You may change the code, rename the app or ship it closed-source, but you may not remove `Copyright (c) 2026 Lanlan Eternal`, and you may not put your own name on it and claim it as original work. When redistributing (including bundling it into your own product), keep this attribution and the MIT text in the About screen or the bundled docs.
+
+**Forks are welcome.** DeShelf is meant to be taken apart and rebuilt — add features, rework the UI, ship your own edition; there is no need to ask first. Official builds are published only in **this repository's Releases**; same-named projects under other accounts are maintained by their own authors, with their own version numbers and builds. That is exactly the freedom the MIT license grants, not a problem.
 
 Suggested credit: `DeShelf © 2026 Lanlan Eternal, MIT License`.
 
@@ -482,15 +604,28 @@ aren't on any server) — that is exactly why this design can be safely hosted o
 | Cross-platform (Win/macOS/Linux/phone) | Windows only | ✅ Any device with a modern browser |
 | Auto GBK detection | ✅ | ✅ |
 | Share / online use | ❌ | ✅ |
-| 100% offline | ✅ | ✅ |
+| Works without a network | ✅ | ✅ |
+| Network library (NAS / WebDAV) | ✅ | ❌ browsers cannot reach network paths |
 
 For most "I have a few TXT files and want a readable EPUB for my e-reader" jobs, **Web is enough** —
 no Python, no install. Reach for the desktop EXE only when you need to batch-overwrite original files in place.
 
 **Self-tests passing**:
 - 46/46 core unit tests (encoding / 12 cleaning rules (plus your own) / chapters / EPUB / ZIP)
-- 18/18 real-browser smoke (Edge headless: init / language / file import / clean / chapters / export)
-- 125 keys × 2 in the bilingual dictionary, fully aligned
+- 31/31 real-browser smoke (Edge headless: init / language / file import / clean / chapters / export /
+  file-name template / double-click rename)
+- 29/29 desktop UI (cleaned-content window / regex hit count / build chapter from a preview line /
+  export file-name template / edit title and author)
+- 281 keys × 2 in the bilingual dictionary, fully aligned
+- **WebDAV 33/33**: end-to-end against a real local WebDAV server — recursive listing, Chinese and
+  spaced filenames, extension filter, byte-identical download, mirrored cache tree, Basic auth
+  (good/bad/none), PUT upload, readable 404/401 messages, `../` traversal blocked
+- **SMB 19/19**: using this machine's default share as a real SMB target — `os.walk`, `scan_file`,
+  index read/write and output folder creation all work over UNC
+- **Network dialog 33/33**: button, type switch, address prefill, remembered address and username,
+  password never persisted, remote path shown in the library list
+- **Packed exe 8/8**: `卷帙.exe --netcheck <url>` performs a real connection, proving PyInstaller
+  did not drop any lazily-imported module
 
 ---
 

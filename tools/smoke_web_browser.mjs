@@ -253,6 +253,63 @@ try {
   ok("模板填入全局正则生效", r.val && /折/.test(r.val.g) && r.val.closed, JSON.stringify(r.val));
   ok("模板填入本书专用生效", r.val && /章/.test(r.val.bk) && r.val.onBook, JSON.stringify(r.val));
 
+  // 8c. 导出文件名模板：留空=书名，{序号}/{书名}/{作者} 都能展开
+  r = await evalv(`(async () => {
+    window.goStep(3);
+    await new Promise(r2=>setTimeout(r2,150));
+    const sp = document.getElementById('savPattern');
+    const sf = document.getElementById('savSuffix');
+    /* St 是 const，不挂 window；chapBookObj() 返回的正是 St.books 里那本书的引用 */
+    const b  = window.chapBookObj();
+    if (!b) return {err: 'no book'};
+    const keepPat = sp.value, keepSuf = sf.value;
+    sf.value = '';                       /* 后缀会拼在末尾，测模板时先清掉 */
+    sp.value = '';
+    const plain = window.fileBaseName(b, 1);
+    sp.value = '{序号}_{书名}';
+    const withN = window.fileBaseName(b, 1);
+    sp.value = '{作者}_{书名}';
+    const withAuthor = window.fileBaseName(b, 1);
+    sp.value = '{序号}';
+    const onlyN = window.fileBaseName(b, 12);
+    sp.value = keepPat; sf.value = keepSuf;
+    return {plain, withN, withAuthor, onlyN, title: b.title, author: b.author};
+  })()`);
+  ok("模板留空 = 用书名", r.val && r.val.plain === r.val.title, JSON.stringify(r.err || r.val));
+  ok("模板 {序号}_{书名} 展开", r.val && r.val.withN === "01_" + r.val.title, JSON.stringify(r.val));
+  ok("模板 {作者}_{书名} 展开", r.val && r.val.withAuthor === (r.val.author || "") + "_" + r.val.title, JSON.stringify(r.val));
+  ok("序号两位补零", r.val && r.val.onlyN === "12", JSON.stringify(r.val));
+
+  // 8d. 双击书名就地改（只改书库显示名，不动原文件）
+  r = await evalv(`(async () => {
+    window.goStep(0);
+    await new Promise(r2=>setTimeout(r2,150));
+    const b = window.chapBookObj();
+    if (!b) return {err: 'no book'};
+    const before = b.title;
+    const td = document.querySelector('#libTbl tr[data-i="0"] td.name');
+    if (!td) return {err: 'no cell'};
+    td.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+    await new Promise(r2=>setTimeout(r2,120));
+    const ip = document.querySelector('#libTbl input.inlineEdit');
+    if (!ip) return {err: 'no input', before};
+    const focused = document.activeElement === ip;
+    ip.value = '改名后的书名';
+    ip.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    await new Promise(r2=>setTimeout(r2,180));
+    const shown = document.querySelector('#libTbl tr[data-i="0"] td.name').textContent;
+    const stored = b.title;
+    const closed = !document.querySelector('#libTbl input.inlineEdit');
+    /* 恢复原名，别影响后面的截图与断言 */
+    b.title = before;
+    window.renderLib();
+    return {before, shown, stored, focused, closed};
+  })()`);
+  ok("双击书名出现输入框", r.val && !r.val.err && r.val.focused, JSON.stringify(r.err || r.val));
+  ok("回车后写入书库", r.val && r.val.stored === "改名后的书名", JSON.stringify(r.val));
+  ok("表格立即显示新名", r.val && r.val.shown === "改名后的书名", JSON.stringify(r.val));
+  ok("改完收起输入框", r.val && r.val.closed === true, JSON.stringify(r.val));
+
   // 9. 全部捕获的 JS 错误汇总
   ok("全程无 JS 运行时错误", errors.length === 0, errors.join(" | "));
 

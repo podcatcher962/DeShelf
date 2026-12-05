@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """卷帙 DeShelf — 本地文本整理核心逻辑层。
 
-仅依赖 Python 标准库，不发起任何网络请求，只处理用户本机已有的文件。
+仅依赖 Python 标准库。默认只碰本机文件：不联网、不上传、不读取除书库目录以外
+的任何位置。只有用户自己填了 SMB / WebDAV 地址并按下「连接」时，才会去访问
+那一个地址——而且是**只读**：远程文件下载到本机缓存再整理，整理结果写本地，
+不会回写远程，也不会把书稿发给任何第三方。
 """
 
 import hashlib
@@ -9,12 +12,13 @@ import io
 import json
 import os
 import re
+import subprocess
 import uuid
 import zipfile
 
 APP_CN = "卷帙"
 APP_EN = "DeShelf"
-APP_VER = "v1.5.9"
+APP_VER = "v1.6.0"
 INDEX_NAME = ".deshelf_index.json"
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".deshelf_config.json")
 
@@ -868,11 +872,15 @@ def _ad_split(s, use_url, use_site):
     return "keep", 0
 
 
-def clean_text(text, enabled, stats=None, custom=None):
+def clean_text(text, enabled, stats=None, custom=None, log=None):
     """按启用的规则清洗文本，返回 (新文本, 删除行数)。
 
     stats 若传入 dict，会写入 trimmed（只裁了行尾广告、正文得以保留的行数）。
     custom 是自定义规则列表（见 compile_custom），在内置规则之后执行。
+    log 若传入 list，会逐条追加 (行号, 动作, 原因, 原文, 处理后)：
+      动作 drop=整行删掉 / cut=只裁掉一截 / fix=抹掉了乱码字符
+      原因 url site ad nav moji blank custom jsdup
+    界面上的「已清洗内容」窗口就是拿这个 list 铺的，让人看见到底删了什么。
     """
     on = set(enabled or [])
     cust = compile_custom(custom)
@@ -881,6 +889,11 @@ def clean_text(text, enabled, stats=None, custom=None):
     glued = 0
     merged = 0
     wrap_skip = 0
+    moji_fixed = 0
+
+    def note(ln, act, why, src, dst=""):
+        if log is not None:
+            log.append((ln, act, why, src, dst))
     # 段落修复放在所有逐行规则之前：后面那些规则（网址、导航、空行）看到合并
     # 后的行才判得准，否则“本节未完”这类被切碎的广告行会漏。
     if "punct" in on or "unwrap" in on:
@@ -894,7 +907,9 @@ def clean_text(text, enabled, stats=None, custom=None):
     prev_blank = False
     use_url = "url" in on
     use_site = "site" in on
+    ln = 0
     for raw in text.splitlines():
+        ln += 1
         s = raw
         if "trim" in on:
             s = s.strip()
@@ -902,26 +917,39 @@ def clean_text(text, enabled, stats=None, custom=None):
             s = to_halfwidth(s)
         cut = 0
         drop = False
+        why = ""
         if use_url or use_site:
             act, pos = _ad_split(s, use_url, use_site)
             if act == "drop":
-                drop = True
+                drop, why = True, ("url" if use_url else "site")
             elif act == "cut":
-                cut = pos
+                cut, why = pos, ("url" if use_url else "site")
         if not drop and not cut:
             if "nav" in on and NAV_RE.search(s):
-                drop = True
+                drop, why = True, "nav"
             elif "moji" in on and MOJI_RE.search(s):
-                drop = True
+                # 乱码只抹乱码，不删整行。一行里夹几个替换符/私用区字符是编码
+                # 转换的残留，正文还在；旧写法把整行丢掉，读者就少了半句话。
+                # 抹完一个字都不剩（整行都是乱码）才丢。
+                fixed = MOJI_RE.sub("", s).strip()
+                if _slim(fixed):
+                    s = fixed
+                    moji_fixed += 1
+                    note(ln, "fix", "moji", raw, s)
+                else:
+                    drop, why = True, "moji"
         if drop:
             removed += 1
+            note(ln, "drop", why, raw)
             continue
         if cut:
             s = s[:cut].rstrip(" \u3000，,、；;：:")
             if not _slim(s):
                 removed += 1
+                note(ln, "drop", why or "ad", raw)
                 continue
             trimmed += 1
+            note(ln, "cut", why or "ad", raw, s)
         # 自定义规则：drop 整行丢弃，cut 只挖掉命中的片段（挖空了交给空行规则处理）
         if cust:
             for rx, act in cust:
@@ -931,17 +959,20 @@ def clean_text(text, enabled, stats=None, custom=None):
                 if act == "cut":
                     s = s[:m.start()] + s[m.end():]
                 else:
-                    drop = True
+                    drop, why = True, "custom"
                 break
             if drop:
                 removed += 1
+                note(ln, "drop", "custom", raw)
                 continue
         if "blank" in on and not s:
             removed += 1
+            note(ln, "drop", "blank", raw)
             continue
         if "blank2" in on and not s:
             if prev_blank:
                 removed += 1
+                note(ln, "drop", "blank", raw)
                 continue
             prev_blank = True
             out.append("")
@@ -958,6 +989,10 @@ def clean_text(text, enabled, stats=None, custom=None):
             jsdup_n = len(dels)
             removed += jsdup_n
             out = kept
+            if log is not None:
+                # 简繁去重按整块比对，回不到原始行号，行号记 0
+                for d in dels:
+                    log.append((0, "drop", "jsdup", d, ""))
     # 去掉首尾空行：用指针扫描避免 pop(0) 在大文本上的 O(n²)
     start = 0
     while start < len(out) and not out[start]:
@@ -974,6 +1009,7 @@ def clean_text(text, enabled, stats=None, custom=None):
         stats["merged"] = merged
         stats["glued"] = glued
         stats["wrap_skip"] = wrap_skip
+        stats["moji_fixed"] = moji_fixed
     return "\n".join(out) + ("\n" if out else ""), removed
 
 
@@ -1205,6 +1241,25 @@ CHAP_TPL = [
 # 章节号：第[数字/中文数字]章|节|回|卷|篇|集|部|话
 _CH_HEAD = re.compile(r"^\s*第\s*([0-9〇零一二三四五六七八九十百千两]+)\s*([章节節回卷篇集部话話])")
 
+# 不占章号的独立章：自己就是一章，不该和「第N章」拼在一起。
+# 旧写法在目录连排时会拼出「序章 第一章」「第十二章 作者的话」，
+# 用户看到就是两个标题粘成一行，还以为是重复。
+_CH_FREE = re.compile(
+    r"^\s*(?:序章|序言|楔子|引子|尾声|尾聲|后记|後記|终章|終章|结局|結局|完本"
+    r"|番外|作者的话|作者的話|请假条|請假條|公告|通知|感言|上架感言|单章|求票)")
+# 层级容器：卷/篇/集/部 和下面的章/回/节 拼起来是有意义的（「第一卷 第一章」）
+_CH_BOX = "卷篇集部"
+
+
+def _title_kind(t):
+    """标题分类：('num', 大类, 号码) / ('free', None, None) / ('other', None, None)。"""
+    m = _CH_HEAD.match(t or "")
+    if m:
+        return ("num", m.group(2), m.group(1))
+    if _CH_FREE.match(t or ""):
+        return ("free", None, None)
+    return ("other", None, None)
+
 
 def _merge_empty_title(cur, hit):
     """缓冲区为空时又命中一个新标题，决定章名怎么写。
@@ -1221,12 +1276,21 @@ def _merge_empty_title(cur, hit):
     h = (hit or "").replace(" ", "")
     if a and h and (a in h or h in a):
         return hit if len(h) > len(a) else cur
+    ka, kb = _title_kind(cur), _title_kind(hit)
+    # 序章/楔子/番外/作者的话/请假条 这类不占号的章：自己成章，不和别的标题拼。
+    # 走到这里说明前一个标题底下没有正文（多半是目录连排），用新的那个。
+    if ka[0] == "free" or kb[0] == "free":
+        return hit
     ma = _CH_HEAD.match(cur or "")
     mb = _CH_HEAD.match(hit or "")
     if ma and mb and ma.group(2) == mb.group(2):
         if ma.group(1) == mb.group(1):
             return hit if len(hit) > len(cur) else cur
         return hit
+    # 容器 + 章（第一卷 第一章）：层级都留着，照旧拼接
+    if ma and mb and (ma.group(2) in _CH_BOX or mb.group(2) in _CH_BOX):
+        return (cur or "") + " " + (hit or "")
+    # 其余无号标题（书名、小标题、分隔）：也拼接，免得丢信息
     return (cur or "") + " " + (hit or "")
 
 
@@ -1240,19 +1304,47 @@ _CN_D = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3,
          "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 
 
+_CN_U = {"十": 10, "百": 100, "千": 1000, "万": 10000, "亿": 100000000}
+
+
 def _num_val(s):
+    """章号转数字，认得盗版站那些歪写法。
+
+    第四八二章 -> 482   中间没有十百千，就是一位一位念出来的
+    一百十   -> 110     省了「一」，十前面空着按 1 算
+    一千零二 -> 1002    零只是占位
+    十二 / 二十 / 两万零一 / 十万 照旧
+
+    旧写法只认「十X」「X十Y」，逐位读法和省「一」一律返回 None，
+    判重时拿不到号就退化成字符串比较，这类章会被当成不同章漏掉。
+    """
     s = (s or "").strip().translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+    if not s:
+        return None
     if s.isdigit():
         return int(s)
-    if s in _CN_D:
-        return _CN_D[s]
-    if s == "十":
-        return 10
-    m = re.fullmatch(r"([一二两三四五六七八九])?十([一二三四五六七八九])?", s)
-    if m:
-        return ((_CN_D[m.group(1)] if m.group(1) else 1) * 10
-                + (_CN_D[m.group(2)] if m.group(2) else 0))
-    return None
+    if any(c not in _CN_D and c not in _CN_U for c in s):
+        return None
+    if not any(c in _CN_U for c in s):
+        # 全是一位数字：逐位拼接（「一零二」= 102，不是 1+0+2）
+        if len(s) > 9:
+            return None
+        return int("".join(str(_CN_D[c]) for c in s))
+    total = 0        # 万/亿 以上已结算的部分
+    sec = 0          # 当前万段内已结算的部分
+    num = 0          # 还没乘单位的那个数字
+    for c in s:
+        if c in _CN_D:
+            num = _CN_D[c]
+        elif c in ("十", "百", "千"):
+            sec += (num or 1) * _CN_U[c]   # 「一百十」：十前面空着算 1
+            num = 0
+        else:                          # 万 / 亿
+            sec += num
+            num = 0
+            total = (total + sec) * _CN_U[c]
+            sec = 0
+    return total + sec + num
 
 
 def _collapse_title(t):
@@ -1283,10 +1375,13 @@ def _collapse_title(t):
 _META_LINE = re.compile(r"^(?:书名|标题|题\s*目|小说名|作\s*者|著\s*者|简介|内容简介|内容介绍)\s*[:：]")
 
 
-def split_chapters(text, custom=None):
-    """切分章节，返回 [(标题, 正文)]。
+def split_chapters_ex(text, custom=None, forced=None):
+    """切分章节，返回 [(标题, 正文, 起始行, 结束行)]，行号从 0 开始。
 
     custom 非空时只使用自定义正则，否则使用内置中文规则库。
+    forced 是行号集合：这些行不管像不像标题，一律当新一章的开头。
+    界面里「从预览中选一行建章」用的就是它——用户点的那一行受保护，
+    不会被并进上一章，也不参与自动判重。
     """
     if custom:
         try:
@@ -1296,15 +1391,21 @@ def split_chapters(text, custom=None):
         pats = [custom]
     else:
         pats = CHAPTER_PATTERNS
+    forced = set(forced or ())
     chapters = []
     cur_title = "开篇"
+    cur_start = 0
     buf = []
-    for raw in text.splitlines():
+    lines = text.splitlines()
+    for idx, raw in enumerate(lines):
         s = _LITERAL_ESC.sub("", raw.strip())
         hit = None
         tail = ""
+        if idx in forced and s:
+            # 用户手动指定的切点：整行就是标题，不再看正则
+            hit = s
         # 以句号结尾的通常是正文而非标题，避免“序章内容。”这类误判
-        if s and len(s) <= MAX_TITLE_LEN and not s.endswith("。"):
+        elif s and len(s) <= MAX_TITLE_LEN and not s.endswith("。"):
             for p in pats:
                 if re.match(p, s):
                     hit = s
@@ -1326,11 +1427,12 @@ def split_chapters(text, custom=None):
         if hit is not None:
             body = "\n".join(buf).strip()
             if body:
-                chapters.append((cur_title, body))
+                chapters.append((cur_title, body, cur_start, idx - 1))
                 cur_title = hit
             else:
                 # 连续标题或误判（目录连排、标题连写两行）：判重后再决定章名
                 cur_title = hit if cur_title == "开篇" else _merge_empty_title(cur_title, hit)
+            cur_start = idx
             buf = []
             # 同行正文归到这一章，缩进照原文留
             if tail:
@@ -1339,9 +1441,10 @@ def split_chapters(text, custom=None):
             buf.append(raw)
     body = "\n".join(buf).strip()
     if body:
-        chapters.append((cur_title, body))
+        chapters.append((cur_title, body, cur_start, len(lines) - 1))
     elif chapters and cur_title not in ("开篇",):
-        chapters[-1] = (chapters[-1][0], chapters[-1][1] + "\n" + cur_title)
+        t, b, a, _e = chapters[-1]
+        chapters[-1] = (t, b + "\n" + cur_title, a, len(lines) - 1)
     # 「开篇」只装着书名/作者/简介这类元信息时不留成章：epub 的 metadata 已有这些
     if chapters and chapters[0][0] == "开篇":
         keep = [ln for ln in chapters[0][1].splitlines()
@@ -1350,10 +1453,15 @@ def split_chapters(text, custom=None):
             chapters.pop(0)
     # 章名里同一号重复（盗版站把「第1章」和「第1章:标题」并成一行）：
     # 「第1章 第1章:走向他的被窝」→「第1章:走向他的被窝」
-    chapters = [(_collapse_title(t), b) for t, b in chapters]
+    chapters = [(_collapse_title(t), b, a, e) for t, b, a, e in chapters]
     if not chapters:
-        chapters = [("全文", text.strip())]
+        chapters = [("全文", text.strip(), 0, max(len(lines) - 1, 0))]
     return chapters
+
+
+def split_chapters(text, custom=None, forced=None):
+    """切分章节，返回 [(标题, 正文)]。需要行号时用 split_chapters_ex。"""
+    return [(t, b) for t, b, _a, _e in split_chapters_ex(text, custom, forced)]
 
 
 # ---------------------------------------------------------------- 导出
@@ -1871,3 +1979,308 @@ def human_size(n):
             return "%.0f %s" % (n, unit) if unit == "B" else "%.1f %s" % (n, unit)
         n /= 1024.0
     return "%.1f GB" % n
+
+
+# ---------------------------------------------------------------- 网络位置
+# 两条路，都只读远程、只写本地：
+#
+#   SMB      Windows 把 \\主机\共享 当普通路径，os.walk / open 直接能用。
+#            所以「支持 SMB」其实只是把 smb:// 归一成 UNC，再交给原有扫描流程；
+#            要账号密码时用 net use 建一次连接（/persistent:no，不写注册表、
+#            不把密码存进配置文件）。
+#   WebDAV   走 HTTP，标准库就够：PROPFIND 列目录、GET 下载。拉到本机缓存目录
+#            之后同样走原有流程，整理结果仍然输出到本地，不回写远程。
+#
+# 缓存目录镜像远程的层级，所以「相对路径」列显示的就是用户在网盘里看到的路径。
+
+WEBDAV_CACHE = os.path.join(
+    os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache"),
+    "DeShelf", "webdav")
+
+_DAV = "{DAV:}"
+_DAV_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<d:propfind xmlns:d="DAV:"><d:prop>'
+    b'<d:resourcetype/><d:getcontentlength/>'
+    b'</d:prop></d:propfind>')
+
+_DAV_PREFIXES = (("webdavs://", "https://"), ("webdav://", "http://"),
+                 ("davs://", "https://"), ("dav://", "http://"))
+
+
+def src_kind(p):
+    """判断「书库目录」的来源：local / unc / webdav。
+
+    纯字符串判断，不碰网络——目录框里随手敲的地址也能立刻分类。
+    """
+    s = (p or "").strip()
+    if not s:
+        return "local"
+    low = s.lower()
+    if low.startswith(("http://", "https://")):
+        return "webdav"
+    for pre, _rep in _DAV_PREFIXES:
+        if low.startswith(pre):
+            return "webdav"
+    if s.startswith(("\\\\", "//")) or low.startswith("smb:"):
+        return "unc"
+    return "local"
+
+
+def parse_smb(s):
+    """各种写法的 SMB 地址归一成 UNC，顺带拆出内嵌的账号密码。
+
+        smb://user:pw@nas/books/小说  →  ('\\\\nas\\books\\小说', 'user', 'pw')
+        //nas/books                   →  ('\\\\nas\\books', '', '')
+        \\\\nas\\books                 →  原样返回
+
+    内嵌凭据只是为了少敲一次输入框，不落盘。
+    """
+    s = (s or "").strip()
+    user = pwd = ""
+    if s.lower().startswith("smb:"):
+        body = s[4:].lstrip("/")
+        head, sep, rest = body.partition("/")
+        if "@" in head:
+            cred, _at, host = head.rpartition("@")
+            user, _c, pwd = cred.partition(":")
+            body = host + (sep + rest if sep else "")
+        out = "\\\\" + body.replace("/", "\\")
+    elif s.startswith("//"):
+        out = "\\\\" + s[2:].replace("/", "\\")
+    else:
+        out = s.replace("/", "\\")
+    out = out.rstrip("\\") or out
+    try:
+        from urllib.parse import unquote
+        user, pwd = unquote(user), unquote(pwd)
+    except Exception:
+        pass
+    return out, user, pwd
+
+
+def net_use(unc, user="", pwd="", timeout=20):
+    """用 net use 给 \\\\主机\\共享 建一次连接，返回 (ok, 提示文字)。
+
+    只在本次登录会话有效（/persistent:no）：不写注册表、不把密码存盘。
+    已经被 Windows 凭据管理器记住的共享，这里会直接判定可用、不重复连接。
+    """
+    if os.name != "nt":
+        return False, "SMB 直连只在 Windows 上可用"
+    unc = (unc or "").strip()
+    if not unc:
+        return False, "地址为空"
+    if os.path.isdir(unc):
+        return True, ""
+    parts = [x for x in unc.strip("\\").split("\\") if x]
+    if len(parts) < 2:
+        return False, "UNC 至少要写到 \\\\主机\\共享"
+    share = "\\\\%s\\%s" % (parts[0], parts[1])
+    cmd = ["net", "use", share]
+    if pwd:
+        cmd.append(pwd)
+    if user:
+        cmd.append("/user:" + user)
+    cmd.append("/persistent:no")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                           creationflags=flags)
+    except Exception as e:
+        return False, "无法执行 net use：%s" % e
+    if r.returncode == 0:
+        return True, ""
+    enc = "mbcs" if os.name == "nt" else "utf-8"
+    msg = (r.stderr or r.stdout or b"").decode(enc, "replace").strip()
+    # 1219 = 这台机器已用另一组账号连过同一台服务器。连接本身是通的，
+    # 换账号要先去「控制面板 → 凭据管理器」删掉旧的，所以这里先放行。
+    if r.returncode == 1219 or " 1219" in msg:
+        return True, msg
+    return False, msg or ("net use 返回 %d" % r.returncode)
+
+
+def dav_norm(url):
+    """webdav:// 之类的前缀换成 http(s)://，并补尾斜杠（目录用）。"""
+    u = (url or "").strip()
+    low = u.lower()
+    for pre, rep in _DAV_PREFIXES:
+        if low.startswith(pre):
+            u = rep + u[len(pre):]
+            break
+    if u and not u.endswith("/"):
+        u += "/"
+    return u
+
+
+def _dav_url(u):
+    """把中文/空格编码掉，但保留 URL 结构字符。"""
+    from urllib.parse import quote
+    return quote((u or "").strip(), safe=":/?#[]@!$&'()*+,;=%~")
+
+
+def dav_cache(url):
+    """按地址算出本地缓存目录（镜像远程层级），没有就建出来。"""
+    from urllib.parse import urlsplit
+    u = dav_norm(url)
+    host = (urlsplit(u).netloc or "dav").replace(":", "_")
+    h = hashlib.sha1(u.encode("utf-8")).hexdigest()[:12]
+    d = os.path.join(WEBDAV_CACHE, "%s-%s" % (host, h))
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        pass
+    return d
+
+
+def _dav_req(url, method="GET", data=None, user="", pwd="", timeout=20,
+             depth=None, insecure=False):
+    """发一次 WebDAV 请求。只带 Basic 认证，不跟去别的域名。"""
+    import base64
+    import urllib.request as _ur
+    req = _ur.Request(_dav_url(url), data=data, method=method)
+    req.add_header("User-Agent", "%s/%s" % (APP_EN, APP_VER.lstrip("v")))
+    if depth is not None:
+        req.add_header("Depth", str(depth))
+    if user or pwd:
+        tok = base64.b64encode(("%s:%s" % (user, pwd)).encode("utf-8")).decode("ascii")
+        req.add_header("Authorization", "Basic " + tok)
+    if method == "PROPFIND":
+        req.add_header("Content-Type", 'application/xml; charset="utf-8"')
+    kw = {"timeout": timeout}
+    if insecure and url.lower().startswith("https"):
+        import ssl
+        kw["context"] = ssl._create_unverified_context()
+    return _ur.urlopen(req, **kw)
+
+
+def dav_list(url, user="", pwd="", depth=1, timeout=20, insecure=False):
+    """列一层目录，返回 [(完整URL, 是否目录, 字节数)]。"""
+    import xml.etree.ElementTree as ET
+    from urllib.parse import urljoin
+    base = dav_norm(url)
+    resp = _dav_req(base, "PROPFIND", _DAV_BODY, user, pwd, timeout, depth, insecure)
+    raw = resp.read()
+    out = []
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return out
+    for r in root.iter(_DAV + "response"):
+        href = (r.findtext(_DAV + "href") or "").strip()
+        if not href:
+            continue
+        # 属性不一定挂在 response 下面：RFC 4918 标准是
+        # response > propstat > prop > 各属性，但有的服务器直接
+        # response > prop。两种都认，取第一个带 resourcetype 的 prop。
+        prop = None
+        for p in r.iter(_DAV + "prop"):
+            if p.find(_DAV + "resourcetype") is not None:
+                prop = p
+                break
+        is_dir = False
+        size = 0
+        if prop is not None:
+            rt = prop.find(_DAV + "resourcetype")
+            is_dir = rt is not None and rt.find(_DAV + "collection") is not None
+            ln = (prop.findtext(_DAV + "getcontentlength") or "").strip()
+            size = int(ln) if ln.isdigit() else 0
+        out.append((urljoin(base, href), is_dir, size))
+    return out
+
+
+def dav_walk(url, user="", pwd="", exts=(".txt", ".text"), timeout=20,
+             insecure=False, limit=8000):
+    """递归列出远程所有文本文件，返回 [(完整URL, 相对路径, 字节数)]。
+
+    单个子目录列失败（权限、临时 500）只跳过它，不中断整次扫描——
+    网盘目录里常有一两个特殊文件夹，为它们让整本书下不来不划算。
+    """
+    from urllib.parse import unquote, urljoin, urlsplit
+    base = dav_norm(url)
+    root_path = unquote(urlsplit(base).path).rstrip("/")
+    out, seen, stack = [], set(), [base]
+    while stack and len(out) < limit:
+        d = stack.pop()
+        if d in seen:
+            continue
+        seen.add(d)
+        try:
+            items = dav_list(d, user, pwd, 1, timeout, insecure)
+        except Exception:
+            # 根目录列不出来（密码错、地址错、证书不受信）必须让调用方看到，
+            # 否则界面上只会说「没找到 txt 文件」，把人往错误方向带；
+            # 子目录列失败才是真的可以跳过。
+            if d == base:
+                raise
+            continue
+        for full, is_dir, size in items:
+            p = unquote(urlsplit(full).path)
+            if is_dir:
+                if p.rstrip("/") != root_path:
+                    stack.append(full if full.endswith("/") else full + "/")
+                continue
+            if not p.lower().endswith(exts):
+                continue
+            rel = (p[len(root_path):].lstrip("/")
+                   if p.startswith(root_path) else os.path.basename(p))
+            # 下载地址用 rel 反推，不直接用服务器给的 href：不同网盘对 href 的
+            # 编码习惯不一致（有的返回已编码、有的返回原样），双重编码会让下载
+            # 404。rel 是 unquote 过的真实路径，重新编码一次最稳。
+            out.append((urljoin(base, _dav_url(rel)), rel, size))
+    out.sort(key=lambda x: x[1])
+    return out
+
+
+def dav_fetch(url, dest, user="", pwd="", timeout=90, insecure=False):
+    """下载一个文件到本地。先写 .part 再改名——下到一半断线，
+    半截文件不会混进书库被当成一本残书。"""
+    d = os.path.dirname(dest)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = dest + ".part"
+    n = 0
+    with _dav_req(url, "GET", None, user, pwd, timeout, None, insecure) as r:
+        with open(tmp, "wb") as f:
+            while True:
+                b = r.read(1 << 16)
+                if not b:
+                    break
+                f.write(b)
+                n += len(b)
+    os.replace(tmp, dest)
+    return n
+
+
+def dav_err_text(e):
+    """把 WebDAV 的原始异常翻成人话。
+
+    界面上直接显示「HTTP Error 404: Not Found」等于没说——用户不知道是自己
+    地址写错、密码不对，还是 NAS 没开。
+    """
+    s = str(e)
+    low = s.lower()
+    if "404" in s:
+        return "地址不存在（404）：检查目录名有没有多写或少写，结尾的 / 可以省"
+    if "401" in s or "403" in s:
+        return "账号或密码不对，或这个账号没有该目录的权限（401/403）"
+    if "timed out" in low or "timeout" in low:
+        return "连接超时：网盘地址不通，或需要代理才能访问"
+    if "certificate" in low or "ssl" in low:
+        return "证书校验失败：自签证书的 NAS 请勾选「忽略证书校验」"
+    if "getaddrinfo" in low or "name or service not known" in low:
+        return "域名解析不了：检查地址里的主机名有没有写错"
+    if "connection refused" in low:
+        return "对方拒绝连接：端口可能不是这个，或者 WebDAV 服务没开"
+    if "reset by peer" in low or "connection reset" in low:
+        return "连接被中断：可能被防火墙或运营商拦了"
+    if "no such host" in low:
+        return "找不到这台主机：主机名或端口写错了"
+    return s
+
+
+def dav_put(local, url, user="", pwd="", timeout=120, insecure=False):
+    """把一个文件传回远程（导出分发用，只在用户明确点「上传」时才走这里）。"""
+    with open(local, "rb") as f:
+        data = f.read()
+    _dav_req(url, "PUT", data, user, pwd, timeout, None, insecure).read()
+    return len(data)
